@@ -39,6 +39,18 @@ The restricted-area polygon in `ai_engine/api/processor.py` is an example normal
 - `requirements.txt`: Python dependencies.
 - `.env.example`: environment variable template. Never commit your actual `.env`.
 
+## Before switching branches on an existing local checkout
+
+The repository previously tracked `backend/db.sqlite3`. The integration branch removes that database from the repository snapshot so local database contents are not included in future commits. Before switching to this branch, back up any local SQLite file you need:
+
+```powershell
+if (Test-Path .\backend\db.sqlite3) {
+    Copy-Item .\backend\db.sqlite3 ..\smart-cctv-db.sqlite3.backup
+}
+```
+
+The development configuration uses PostgreSQL by default. Keep the backup outside the Git repository.
+
 ## Windows development setup
 
 Open PowerShell in the project root.
