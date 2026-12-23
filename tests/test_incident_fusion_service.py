@@ -1,0 +1,43 @@
+import unittest
+
+from ai_engine.analysis.incident_fusion_service import IncidentFusionService
+
+
+class IncidentFusionServiceTests(unittest.TestCase):
+    def test_spatial_and_sudden_movement_fuse(self):
+        service = IncidentFusionService(time_window=5)
+        result = service.fuse_events(
+            spatial_events=[{"track_id": 7, "timestamp": 12.0}],
+            sudden_movement_events=[{"track_id": 7, "timestamp": 13.0}],
+        )
+        self.assertEqual(result["total_alerts"], 1)
+        alert = result["alerts"][0]
+        self.assertEqual(alert["incident_type"], "MULTIPLE_SIGNALS")
+        self.assertEqual(alert["evidence"], ["RESTRICTED_AREA_ENTRY", "SUDDEN_MOVEMENT"])
+        self.assertFalse(alert["vit_features_available"])
+
+    def test_unmatched_sudden_movement_is_candidate_not_confirmed_fall(self):
+        service = IncidentFusionService()
+        result = service.fuse_events(
+            spatial_events=[],
+            sudden_movement_events=[{"track_id": 4, "timestamp": 3.5}],
+        )
+        alert = result["alerts"][0]
+        self.assertEqual(alert["incident_type"], "POSSIBLE_FALL_CANDIDATE")
+        self.assertIn("POSSIBLE_FALL_CANDIDATE", alert["evidence"])
+
+    def test_vit_enrichment_is_after_fusion_and_metadata_only(self):
+        service = IncidentFusionService()
+        result = service.fuse_events(
+            spatial_events=[],
+            sudden_movement_events=[{"track_id": 9, "timestamp": 1.0}],
+        )
+        service.attach_vit_features(result["alerts"], [9])
+        alert = result["alerts"][0]
+        self.assertTrue(alert["vit_features_available"])
+        self.assertEqual(alert["vit_feature_dimensions"], 768)
+        self.assertNotIn("FALL_DETECTED_BY_VIT", alert["evidence"])
+
+
+if __name__ == "__main__":
+    unittest.main()
