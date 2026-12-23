@@ -1,143 +1,79 @@
-
 from datetime import datetime, timezone
 import uuid
 
+
 class IncidentFusionService:
+    """Combines temporal and spatial signals before ViT enrichment."""
 
     def __init__(self, time_window=5.0):
-
-        self.time_window = time_window
+        self.time_window = float(time_window)
         self.alerts = []
-
         self.run_id = uuid.uuid4().hex[:12]
 
-    def generate_alert(
-        self,
-        track_id,
-        timestamp,
-        incident_type,
-        evidence,
-        vit_available
-    ):
-
-        severity = (
-            "HIGH"
-            if incident_type == "RESTRICTED_AREA_ENTRY"
-            else "MEDIUM"
-        )
-
-        alert = {
-            "alert_id": (
-    f"AI-{self.run_id}-{len(self.alerts) + 1:05d}"
-),
+    def _new_alert(self, track_id, timestamp, incident_type, evidence):
+        self.alerts.append({
+            "alert_id": f"AI-{self.run_id}-{len(self.alerts) + 1:05d}",
             "track_id": int(track_id),
             "timestamp": round(float(timestamp), 3),
             "incident_type": incident_type,
-            "severity": severity,
-            "evidence": evidence,
-            "vit_features_available": bool(vit_available),
+            "severity": "HIGH" if incident_type == "RESTRICTED_AREA_ENTRY" else "MEDIUM",
+            "evidence": list(evidence),
+            "vit_features_available": False,
+            "vit_feature_dimensions": None,
             "status": "PENDING_REVIEW",
-            "requires_human_review": True
-        }
+            "requires_human_review": True,
+        })
 
-        self.alerts.append(alert)
-
-    def fuse_events(
-        self,
-        spatial_events,
-        sudden_movement_events,
-        vit_track_ids
-    ):
-
+    def fuse_events(self, spatial_events, sudden_movement_events):
         self.alerts = []
-
         used_movements = set()
 
-        # Process restricted-area entries
-        for spatial_event in spatial_events:
-
+        for spatial_event in sorted(spatial_events, key=lambda e: float(e["timestamp"])):
             track_id = int(spatial_event["track_id"])
             timestamp = float(spatial_event["timestamp"])
+            matching_index = None
 
-            evidence = ["RESTRICTED_AREA_ENTRY"]
-
-            matching_movement = None
-
-            # Find sudden movement belonging to the same person
-            # within the configured time window.
-            for index, movement in enumerate(
-                sudden_movement_events
-            ):
-
+            for index, movement in enumerate(sudden_movement_events):
                 if index in used_movements:
                     continue
-
-                same_person = (
-                    int(movement["track_id"]) == track_id
-                )
-
-                close_in_time = (
-                    abs(
-                        float(movement["timestamp"]) - timestamp
-                    ) <= self.time_window
-                )
-
-                if same_person and close_in_time:
-
-                    matching_movement = index
+                if int(movement["track_id"]) != track_id:
+                    continue
+                if abs(float(movement["timestamp"]) - timestamp) <= self.time_window:
+                    matching_index = index
                     break
 
+            evidence = ["RESTRICTED_AREA_ENTRY"]
             incident_type = "RESTRICTED_AREA_ENTRY"
-
-            if matching_movement is not None:
-
-                used_movements.add(matching_movement)
-
+            if matching_index is not None:
+                used_movements.add(matching_index)
                 evidence.append("SUDDEN_MOVEMENT")
-
                 incident_type = "MULTIPLE_SIGNALS"
 
-            # ViT availability is metadata only.
-            # It does not prove an incident.
-            vit_available = track_id in vit_track_ids
+            self._new_alert(track_id, timestamp, incident_type, evidence)
 
-            self.generate_alert(
-                track_id=track_id,
-                timestamp=timestamp,
-                incident_type=incident_type,
-                evidence=evidence,
-                vit_available=vit_available
-            )
-
-        # Process unmatched sudden movement events.
-        for index, movement in enumerate(
-            sudden_movement_events
-        ):
-
+        for index, movement in enumerate(sudden_movement_events):
             if index in used_movements:
                 continue
-
-            track_id = int(movement["track_id"])
-
-            vit_available = track_id in vit_track_ids
-
-            self.generate_alert(
-                track_id=track_id,
+            self._new_alert(
+                track_id=movement["track_id"],
                 timestamp=movement["timestamp"],
-                incident_type="FALL_DETECTION",
-                evidence=[
-                    "SUDDEN_MOVEMENT",
-                    "POSSIBLE_FALL_CANDIDATE"
-                ],
-                vit_available=vit_available
+                incident_type="POSSIBLE_FALL_CANDIDATE",
+                evidence=["SUDDEN_MOVEMENT", "POSSIBLE_FALL_CANDIDATE"],
             )
 
         return {
-            "generated_at": datetime.now(
-                timezone.utc
-            ).isoformat(),
-
+            "generated_at": datetime.now(timezone.utc).isoformat(),
             "total_alerts": len(self.alerts),
-
-            "alerts": self.alerts
+            "alerts": self.alerts,
         }
+
+    def attach_vit_features(self, alerts, feature_track_ids, feature_dimensions=768):
+        """Attach embedding availability only; never infer a class from embeddings."""
+        available = {int(track_id) for track_id in feature_track_ids}
+        for alert in alerts:
+            has_features = int(alert["track_id"]) in available
+            alert["vit_features_available"] = has_features
+            alert["vit_feature_dimensions"] = feature_dimensions if has_features else None
+            if has_features and "VIT_FEATURES_AVAILABLE" not in alert["evidence"]:
+                alert["evidence"].append("VIT_FEATURES_AVAILABLE")
+        return alerts
