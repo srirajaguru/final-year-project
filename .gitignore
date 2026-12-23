@@ -26,3 +26,9 @@ evidence/
 
 # Logs
 *.log
+
+# Local databases and uploaded media
+*.sqlite3
+db.sqlite3
+media/
+uploads/

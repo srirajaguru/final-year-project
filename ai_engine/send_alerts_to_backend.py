@@ -1,93 +1,77 @@
-
 import json
-import requests
+import os
 from pathlib import Path
 
-# Project configuration
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
+import requests
+from dotenv import load_dotenv
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+load_dotenv(PROJECT_ROOT / ".env")
 
 JSON_FILE = PROJECT_ROOT / "evidence" / "managed_alerts.json"
+API_URL = os.getenv("DJANGO_AI_INGEST_URL", "http://127.0.0.1:8001/api/ai/ingest/")
+API_TOKEN = os.getenv("DJANGO_AI_API_TOKEN", "")
 
-API_URL = "http://127.0.0.1:8000/api/ai/ingest/"
 
 def send_alerts():
-
     if not JSON_FILE.exists():
-        print("ERROR: managed_alerts.json not found.")
-        return
+        raise FileNotFoundError(f"Managed alert file not found: {JSON_FILE}")
+    if not API_TOKEN:
+        raise RuntimeError("DJANGO_AI_API_TOKEN is missing. Configure the project-root .env file.")
 
-    with open(JSON_FILE, "r", encoding="utf-8") as file:
+    with JSON_FILE.open("r", encoding="utf-8") as file:
         data = json.load(file)
 
     alerts = data.get("alerts", [])
     generated_at = data.get("generated_at")
+    headers = {"Authorization": f"Bearer {API_TOKEN}"}
 
-    print(f"Total alerts found: {len(alerts)}")
-    print("Connecting to Django backend...\n")
-
-    success_count = 0
-    duplicate_count = 0
-    failed_count = 0
-
+    success = duplicates = failed = 0
     for item in alerts:
-
-        alert_id = item.get("alert_id")
-        track_id = item.get("track_id")
+        incident_type = item.get("incident_type")
+        if incident_type == "SUDDEN_MOVEMENT":
+            incident_type = "POSSIBLE_FALL_CANDIDATE"
 
         description = (
-            f"AI-generated surveillance alert. "
+            "AI-generated surveillance incident candidate. "
             f"Occurrences: {item.get('occurrence_count', 1)}. "
-            f"First video timestamp: "
-            f"{item.get('first_seen_timestamp')} seconds. "
-            f"Last video timestamp: "
-            f"{item.get('last_seen_timestamp')} seconds. "
+            f"First video timestamp: {item.get('first_seen_timestamp')} seconds. "
+            f"Last video timestamp: {item.get('last_seen_timestamp')} seconds. "
             f"Evidence: {', '.join(item.get('evidence', []))}. "
-            f"ViT features available: "
-            f"{item.get('vit_features_available', False)}. "
-            f"Review status: {item.get('status', 'PENDING_REVIEW')}. "
-            f"Notification status: "
-            f"{item.get('notification_status', 'QUEUED')}."
+            f"ViT feature vector available: {item.get('vit_features_available', False)}. "
+            "ViT output is an embedding, not an incident classification. Human review is required."
         )
-
         payload = {
-            "alert_code": alert_id,
+            "alert_code": str(item.get("alert_id")),
             "camera": None,
-            "person_track_id": track_id,
-            "incident_type": item.get("incident_type"),
-            "severity": item.get("severity"),
+            "person_track_id": item.get("track_id"),
+            "incident_type": incident_type,
+            "severity": item.get("severity", "MEDIUM"),
             "description": description,
-            "occurred_at": generated_at
+            "occurred_at": generated_at,
         }
 
         try:
             response = requests.post(
-                API_URL,
-                json=payload,
-                timeout=15
+                API_URL, json=payload, headers=headers, timeout=(5, 20)
             )
-
             if response.status_code == 201:
-                success_count += 1
-                print(f"[SUCCESS] {alert_id} uploaded")
-
+                success += 1
+                print(f"[UPLOADED] {payload['alert_code']}")
             elif response.status_code == 200:
-                duplicate_count += 1
-                print(f"[DUPLICATE] {alert_id} already exists")
-
+                duplicates += 1
+                print(f"[DUPLICATE] {payload['alert_code']}")
             else:
-                failed_count += 1
-                print(f"[FAILED] {alert_id}")
-                print(response.status_code, response.text)
+                failed += 1
+                print(
+                    f"[FAILED] {payload['alert_code']} "
+                    f"({response.status_code}): {response.text[:300]}"
+                )
+        except requests.RequestException as exc:
+            failed += 1
+            print(f"[ERROR] {payload['alert_code']}: {exc}")
 
-        except requests.RequestException as error:
-            failed_count += 1
-            print(f"[ERROR] {alert_id}: {error}")
-
-    print("\n========== UPLOAD SUMMARY ==========")
-    print(f"Successful uploads : {success_count}")
-    print(f"Duplicates         : {duplicate_count}")
-    print(f"Failed uploads     : {failed_count}")
-    print("===================================")
+    print(f"\nUploaded: {success} | Duplicates: {duplicates} | Failed: {failed}")
 
 
 if __name__ == "__main__":
