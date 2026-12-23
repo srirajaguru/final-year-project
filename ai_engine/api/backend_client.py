@@ -26,6 +26,20 @@ def upload_alerts(alerts):
     if DJANGO_AI_API_TOKEN:
         headers["Authorization"] = f"Bearer {DJANGO_AI_API_TOKEN}"
 
+    if alerts and not DJANGO_AI_API_TOKEN:
+        return {
+            "total_alerts": len(alerts),
+            "uploaded": 0,
+            "duplicates": 0,
+            "failed": len(alerts),
+            "error": "DJANGO_AI_API_TOKEN is missing; configure the project-root .env file.",
+            "results": [
+                {"alert_code": item.get("alert_id"), "status": "failed",
+                 "error": "Missing AI service token."}
+                for item in alerts
+            ],
+        }
+
     for item in alerts:
         evidence = item.get("evidence", [])
         description = (
