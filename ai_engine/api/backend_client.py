@@ -42,12 +42,22 @@ def upload_alerts(alerts):
 
     for item in alerts:
         evidence = item.get("evidence", [])
+        anomaly_details = ""
+        if item.get("anomaly_score") is not None:
+            anomaly_details = (
+                " Video-level NORMAL-vs-ANOMALOUS model score: "
+                f"{float(item['anomaly_score']):.4f}; "
+                f"validation-selected threshold: {float(item.get('anomaly_threshold', 0.5)):.4f}. "
+                "This is a general anomaly score, not a specific event or crime classification."
+            )
+
         description = (
             "AI-generated surveillance incident candidate. "
             f"Video timestamp: {item.get('timestamp')} seconds. "
             f"Evidence: {', '.join(evidence)}. "
             f"ViT feature vector available: {item.get('vit_features_available', False)}. "
             "ViT output is a feature embedding, not an incident classification. "
+            f"{anomaly_details}"
             "Human review is required."
         )
         payload = {
