@@ -17,6 +17,6 @@ jobs:
         with:
           python-version: "3.13"
       - name: Compile Python modules
-        run: python -m compileall -q ai_engine backend tests
+        run: python -m compileall -q ai_engine backend tests tools
       - name: Run incident fusion tests
         run: python -m unittest discover -s tests -p "test_*.py" -v
