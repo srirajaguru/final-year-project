@@ -1,38 +1,54 @@
 # Edge AI-Driven Smart CCTV Surveillance and Emergency Alert System
 
-## Project focus: fall detection
+## Project focus: general CCTV anomaly and emergency-event monitoring
 
-The project's only incident-detection objective is **human fall detection from fixed-camera video**. Activities of Daily Living (ADL) are used as the non-fall class so that ordinary actions are not incorrectly reported as falls. Violence, intrusion, restricted-area monitoring, and general anomaly detection are outside the project scope.
+This project is a **general-purpose Edge AI CCTV surveillance and emergency-alert system**, not a fall-detection-only application. It aims to identify unusual or potentially dangerous activity, support restricted-zone monitoring, detect abnormal movement/scene patterns, and deliver reviewable alerts. Fall-like movement is one possible signal among many, not the project's only objective.
+
+The intended event coverage is developed in stages:
+- General anomaly versus normal activity.
+- Movement and behaviour patterns such as sudden movement, running-like motion and loitering.
+- Camera-specific restricted-zone entry/exit.
+- Human interaction and crowd anomalies, including possible aggressive activity.
+- Selected vehicle/activity anomalies where the detector and dataset support them.
+- Specific emergency classes (for example fire/smoke or road incidents) only after a suitable detector/classifier and labelled evaluation data are added.
+
+An AI alert is a **candidate requiring human review**, not an automatic confirmation of a crime or emergency.
 
 ## Target architecture
 
 ```text
-CCTV / Webcam Video
+CCTV / Webcam / Video Input
         |
-YOLOv11 Person Detection
+YOLOv11 Person + Relevant Object Detection
         |
-ByteTrack Person Tracking
+ByteTrack Object Tracking
         |
-Fall-specific Temporal + Posture Features
-        |
-Selected Frame / Person Crops
-        |
-Vision Transformer (ViT) Feature Embeddings
-        |
-Trained FALL vs NON_FALL Classifier
-        |
-Temporal Confirmation / False-Alarm Reduction
-        |
-FastAPI AI Service
-        |
-Django REST API + PostgreSQL
-        |
-React Dashboard + Human-reviewed Alert
+Temporal Analysis -------- Spatial Analysis
+        |                       |
+        +---- Incident Fusion -+
+                    |
+       Select candidate crops / scene features
+                    |
+       Vision Transformer (ViT) embeddings
+                    |
+       Trained anomaly / event-scoring head
+                    |
+       Confidence + temporal confirmation
+                    |
+       FastAPI AI Processing Service
+                    |
+       Django REST API + PostgreSQL
+                    |
+       React Dashboard + Human-reviewed Alert
 ```
 
-**Current implementation status:** the existing prototype detects people, tracks them, identifies sudden movement, applies a sample restricted-area rule, fuses candidate signals, and extracts 768-dimensional ViT embeddings. It does **not** yet contain a trained fall-vs-non-fall classifier. A sudden movement or ViT embedding is not proof of a fall. The restricted-area rule is legacy prototype logic and is outside the fall-only project scope; it must be replaced with fall-specific posture/spatial features before final validation.
+**Current implementation status:** the prototype implements YOLOv11 detection, ByteTrack, basic person-track movement analysis, one example restricted-zone polygon, temporal/spatial incident fusion, selective person-crop ViT feature extraction, and Django alert ingestion. The ViT currently extracts 768-dimensional embeddings only; it is not an event classifier. The current rules do not yet recognize every UCF-Crime event class. A trained general anomaly/event-scoring head, wider object/activity handling, per-camera zone calibration, and held-out dataset evaluation are still required before claiming broad incident recognition.
 
-The recommended benchmark is GMDCSA-24 v2.1. See `datasets/README.md` for the verified downloader, CSV time annotations, class-count discrepancy, and subject-held-out evaluation plan.
+The primary benchmark is **UCF-Crime** for general anomaly detection and event recognition. ShanghaiTech Campus and CUHK Avenue provide complementary multi-scene and spatial-localization evaluation. See `datasets/README.md` for dataset choices, local organization and manifest preparation.
+
+## Optional fall-specific evaluation
+
+A fall-specific dataset is an optional supplementary benchmark only. GMDCSA24 may be used later to evaluate the possible-fall movement signal, but it does not define the overall project scope. See `datasets/GMDCSA24_OPTIONAL.md`.
 
 ## Repository layout
 
@@ -161,4 +177,4 @@ Dashboard-facing endpoints require Django authentication. React login/OTP is not
 
 ## Current development scope
 
-The repository includes the AI processing pipeline, Django ingestion backend, and React dashboard. The next milestone is a fall-only classifier trained and evaluated using GMDCSA-24 v2.1 and subject-held-out testing. Live-camera validation, fall-alert notification delivery, SMTP email OTP, and production hardening remain future work. Do not add unrelated incident categories.
+The repository includes the AI processing pipeline, Django ingestion backend, and React dashboard. The next model milestone is a general anomaly/event-scoring head trained with UCF-Crime features and evaluated on official temporal annotations, then cross-checked against ShanghaiTech and Avenue. Live-camera integration, broader object/activity signals, model-based event classification, notification delivery, SMTP email OTP, and production hardening remain staged future work.
