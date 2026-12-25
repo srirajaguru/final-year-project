@@ -41,6 +41,31 @@ class ViTFeatureService:
             extracted_ids.append(int(item["track_id"]))
         return embeddings, extracted_ids
 
+    def extract_frame_features(self, frames, batch_size=4):
+        """Extract full-frame CLS embeddings for video-level anomaly scoring."""
+        valid_frames = [
+            frame for frame in frames
+            if frame is not None and getattr(frame, "size", 0) > 0
+        ]
+        if not valid_frames:
+            return []
+
+        features = []
+        for start in range(0, len(valid_frames), max(1, int(batch_size))):
+            batch_frames = valid_frames[start:start + max(1, int(batch_size))]
+            images = [
+                Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+                for frame in batch_frames
+            ]
+            inputs = self.processor(images=images, return_tensors="pt")
+            with torch.inference_mode():
+                outputs = self.model(**inputs)
+                batch_features = outputs.last_hidden_state[:, 0, :]
+            features.extend(
+                batch_features.cpu().numpy().astype("float32")
+            )
+        return features
+
     def extract_features(self, frame, boxes, classes, track_ids):
         """Backward-compatible frame/box API for existing experiments."""
         candidates = []
