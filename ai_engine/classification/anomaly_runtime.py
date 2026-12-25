@@ -5,9 +5,6 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-import numpy as np
-
-
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 MODEL_NAME = "UCF-Crime ViT + MIL video anomaly scorer"
 
@@ -103,7 +100,9 @@ class VideoAnomalyRuntime:
             self._load_error = f"{type(exc).__name__}: {exc}"
             raise
 
-    def score(self, frame_embeddings: np.ndarray) -> dict:
+    def score(self, frame_embeddings) -> dict:
+        import numpy as np
+
         embeddings = np.asarray(frame_embeddings, dtype=np.float32)
         if embeddings.ndim != 2 or embeddings.shape[1] != 768:
             raise ValueError("Expected frame embeddings with shape [frames, 768].")
