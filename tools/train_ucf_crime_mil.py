@@ -307,8 +307,7 @@ def main() -> int:
         return 1
 
     print(json.dumps(summary, indent=2))
-    print("
-Checkpoint created. The official UCF-Crime test split was not used for training.")
+    print("\nCheckpoint created. The official UCF-Crime test split was not used for training.")
     return 0
 
 
