@@ -202,6 +202,7 @@ function VideoAnalysis({ onRefresh }) {
   const results = response?.results || {};
   const fusion = results.incident_fusion || {};
   const sync = results.backend_sync || {};
+  const anomaly = results.learned_anomaly_model || {};
 
   async function submit(event) {
     event.preventDefault();
@@ -254,6 +255,27 @@ function VideoAnalysis({ onRefresh }) {
         <div><small>Tracked objects</small><b>{results.unique_tracked_objects ?? 0}</b></div>
         <div><small>Incident candidates</small><b>{fusion.total_alerts ?? 0}</b></div>
         <div><small>ViT feature samples</small><b>{results.vit_feature_samples ?? 0}</b></div>
+      </div>
+      <div className="anomaly-model-report">
+        <div className="anomaly-model-heading">
+          <div>
+            <b>Learned video anomaly model</b>
+            <small>
+              {anomaly.status === "scored"
+                ? "UCF-Crime ViT + MIL · full-frame scene scoring"
+                : anomaly.status === "checkpoint_missing"
+                  ? "No trained checkpoint found. Rule-based signals remain active."
+                  : anomaly.message || "Model status unavailable."}
+            </small>
+          </div>
+          <Pill value={anomaly.status === "scored" ? (anomaly.is_anomalous ? "anomalous" : "normal") : (anomaly.status || "inactive")} />
+        </div>
+        {anomaly.status === "scored" && <div className="anomaly-model-values">
+          <div><small>Anomaly score</small><b>{Number(anomaly.video_score).toFixed(3)}</b></div>
+          <div><small>Decision threshold</small><b>{Number(anomaly.threshold).toFixed(3)}</b></div>
+          <div><small>Frames sampled</small><b>{anomaly.sampled_frame_count ?? results.learned_anomaly_sampled_frames ?? 0}</b></div>
+        </div>}
+        <p>Score meaning: general NORMAL-versus-ANOMALOUS video screening only. It does not identify a particular crime or emergency type. Human review is required.</p>
       </div>
       <div className="sync-box"><div><CheckCircle2 size={19} /><span><b>Django synchronization</b><small>Uploaded: {sync.uploaded ?? 0} · Duplicates: {sync.duplicates ?? 0} · Failed: {sync.failed ?? 0}</small></span></div><Pill value={sync.failed > 0 ? "failed" : "success"} /></div>
       {sync.error && <div className="error-box">{sync.error}</div>}
