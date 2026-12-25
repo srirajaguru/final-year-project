@@ -53,7 +53,9 @@ export async function apiRequest(path, options = {}) {
     headers.set("Content-Type", "application/json");
   }
 
-  const response = await fetch(path, { ...options, headers });
+  // The dashboard uses HTTP Basic Authentication, not Django session cookies.
+  // Omitting cookies prevents an unrelated admin session from triggering CSRF checks.
+  const response = await fetch(path, { ...options, headers, credentials: "omit" });
   return parseResponse(response);
 }
 
