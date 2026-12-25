@@ -138,6 +138,48 @@ The current code implements YOLO person detection, ByteTrack, a basic sudden-mov
 
 For CPU development, begin with a small sample of clips across normal and several anomaly categories, sample frames at a low fixed rate, cache frozen features, and train a lightweight head. Do not fine-tune the full ViT or process all 128 hours on the laptop initially. Then expand to the official UCF-Crime test split and the secondary multi-scene benchmarks.
 
+## CPU-friendly baseline training workflow
+
+After the UCF-Crime videos and official split/annotation files have been downloaded and extracted:
+
+### 1. Index videos and labels
+
+```powershell
+python tools\build_ucf_crime_manifest.py --root datasets\raw\UCF_Crime
+```
+
+Check `datasets\manifests\ucf_crime_manifest.summary.json`. The manifest should include anomalous and normal videos, with official training/testing splits. Investigate `unassigned` or `review_conflict` rows before proceeding.
+
+### 2. Smoke-test the frozen ViT feature extractor
+
+```powershell
+python tools\extract_ucf_crime_features.py --limit 20
+```
+
+This only verifies that the local video paths decode and ViT features can be cached. It is **not** sufficient to train or report model performance because the first 20 paths may not contain both classes.
+
+### 3. Extract the full feature cache
+
+```powershell
+python tools\extract_ucf_crime_features.py --max-frames 16 --batch-size 4
+```
+
+The extractor samples up to 16 frames uniformly from each video, runs the frozen `google/vit-base-patch16-224-in21k` model on CPU, and saves 768-dimensional CLS features under `datasets/features/ucf_crime/`. It caches features and skips valid existing cache files. Use `--force` to recompute.
+
+### 4. Train the video-level anomaly baseline
+
+```powershell
+python tools\train_ucf_crime_mil.py --epochs 20 --batch-size 8
+```
+
+The lightweight multiple-instance-learning (MIL) head learns **NORMAL vs ANOMALOUS** from UCF-Crime's video-level weak labels. It uses only the official training split; a validation subset is held out from those training videos. It saves:
+- `datasets/models/ucf_crime_mil.pt`
+- `datasets/models/ucf_crime_mil_training.json`
+
+This baseline does not yet classify the 13 anomaly subcategories. Those require a separate event-classification head and evaluation. The official test split must remain untouched until the dedicated evaluation step.
+
+The feature extractor uses full-frame ViT embeddings to capture scene context. The existing real-time prototype's selective person-crop embeddings remain a separate feature stream; do not treat either embedding as an event label.
+
 ## Validation protocol
 
 Do not randomly split adjacent clips/segments from the same source video across training and testing. Use official UCF-Crime anomaly train/test split files and preserve official temporal annotations for testing. For multi-class event recognition, use the official four-fold action-recognition splits.
