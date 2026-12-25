@@ -11,12 +11,12 @@ $ErrorActionPreference = "Stop"
 
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
 $DownloadDir = Join-Path $ProjectRoot "datasets\downloads"
-$ExtractDir = Join-Path $ProjectRoot "datasets\raw\GMDCSA24"
-$ArchivePath = Join-Path $DownloadDir "GMDCSA24_v1.1.0.zip"
+$ExtractDir = Join-Path $ProjectRoot "datasets\raw\GMDCSA24-v2.1"
+$ArchivePath = Join-Path $DownloadDir "GMDCSA24_v2.1.zip"
 
-$DownloadUrl = "https://zenodo.org/records/11216408/files/ekramalam/GMDCSA24-A-Dataset-for-Human-Fall-Detection-in-Videos-1.1.0.zip?download=1"
-$ExpectedMd5 = "00f8a69af65102b026da671b6eecd7a9"
-$ExpectedVideoCount = 150
+$DownloadUrl = "https://zenodo.org/records/13354453/files/ekramalam/GMDCSA24-A-Dataset-for-Human-Fall-Detection-in-Videos-v2.1.zip?download=1"
+$ExpectedMd5 = "3d36f2c5c1a666b99639e4e9fd843efb"
+$ExpectedVideoCount = 160
 
 New-Item -ItemType Directory -Force -Path $DownloadDir | Out-Null
 
@@ -37,7 +37,7 @@ if (Test-Path $ArchivePath) {
 }
 
 if ($downloadNeeded) {
-    Write-Host "Downloading GMDCSA24 v1.1.0 (approximately 985 MB)..."
+    Write-Host "Downloading GMDCSA24 v2.1 (approximately 985 MB)..."
     & curl.exe --fail --location --retry 3 --retry-delay 5 --output $ArchivePath $DownloadUrl
     if ($LASTEXITCODE -ne 0) {
         throw "Dataset download failed. Check your internet connection and retry."
@@ -81,12 +81,21 @@ if ($videoFiles.Count -ne $ExpectedVideoCount) {
     throw "Expected $ExpectedVideoCount MP4 files after extraction, found $($videoFiles.Count). Inspect the archive before continuing."
 }
 if ($csvFiles.Count -lt 8) {
-    throw "Expected the actor ADL/Fall CSV descriptions. Found only $($csvFiles.Count) CSV files."
+    throw "Expected the subject ADL/Fall CSV descriptions. Found only $($csvFiles.Count) CSV files."
+}
+
+$fallCount = @($videoFiles | Where-Object { $_.Directory.Name -ieq "Fall" }).Count
+$adlCount = @($videoFiles | Where-Object { $_.Directory.Name -ieq "ADL" }).Count
+
+if (($fallCount + $adlCount) -ne $ExpectedVideoCount) {
+    throw "Videos are not all inside the expected Fall/ADL class folders. Found Fall=$fallCount, ADL=$adlCount."
 }
 
 Write-Host ""
 Write-Host "GMDCSA24 dataset is ready."
 Write-Host "Videos : $($videoFiles.Count)"
+Write-Host "Fall folder videos: $fallCount"
+Write-Host "ADL folder videos : $adlCount"
 Write-Host "CSV files: $($csvFiles.Count)"
 Write-Host "Extracted to: $ExtractDir"
 Write-Host "Actor folders found: $($actorFolders.Count)"
