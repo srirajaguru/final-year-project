@@ -176,7 +176,15 @@ The lightweight multiple-instance-learning (MIL) head learns **NORMAL vs ANOMALO
 - `datasets/models/ucf_crime_mil.pt`
 - `datasets/models/ucf_crime_mil_training.json`
 
-This baseline does not yet classify the 13 anomaly subcategories. Those require a separate event-classification head and evaluation. The official test split must remain untouched until the dedicated evaluation step.
+This baseline does not yet classify the 13 anomaly subcategories. Those require a separate event-classification head and evaluation. The official test split is not used during training.
+
+### 5. Evaluate on the untouched official test split
+
+```powershell
+python tools\evaluate_ucf_crime_mil.py
+```
+
+The evaluator uses the threshold selected on the training-only validation subset. It reports video-level NORMAL/ANOMALOUS metrics, sampled-frame temporal metrics and sampled event-interval recall. Temporal scores are based on the up-to-16 uniformly sampled frames, not every frame of the source videos. Outputs are saved under `datasets/evaluation/ucf_crime/`.
 
 The feature extractor uses full-frame ViT embeddings to capture scene context. The existing real-time prototype's selective person-crop embeddings remain a separate feature stream; do not treat either embedding as an event label.
 
