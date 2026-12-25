@@ -16,15 +16,16 @@ class IncidentFusionServiceTests(unittest.TestCase):
         self.assertEqual(alert["evidence"], ["RESTRICTED_AREA_ENTRY", "SUDDEN_MOVEMENT"])
         self.assertFalse(alert["vit_features_available"])
 
-    def test_unmatched_sudden_movement_is_candidate_not_confirmed_fall(self):
+    def test_unmatched_sudden_movement_is_a_general_anomaly_candidate(self):
         service = IncidentFusionService()
         result = service.fuse_events(
             spatial_events=[],
             sudden_movement_events=[{"track_id": 4, "timestamp": 3.5}],
         )
         alert = result["alerts"][0]
-        self.assertEqual(alert["incident_type"], "POSSIBLE_FALL_CANDIDATE")
-        self.assertIn("POSSIBLE_FALL_CANDIDATE", alert["evidence"])
+        self.assertEqual(alert["incident_type"], "SUDDEN_MOVEMENT_ANOMALY")
+        self.assertEqual(alert["evidence"], ["SUDDEN_MOVEMENT"])
+        self.assertTrue(alert["requires_human_review"])
 
     def test_vit_enrichment_is_after_fusion_and_metadata_only(self):
         service = IncidentFusionService()
