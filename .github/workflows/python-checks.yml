@@ -3,6 +3,7 @@ name: Python integration checks
 on:
   push:
     branches:
+      - main
       - integration/pipeline-v2
   pull_request:
     branches:
