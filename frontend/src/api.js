@@ -71,6 +71,34 @@ export async function loadDashboardData() {
   };
 }
 
+async function readHealth(path) {
+  try {
+    const response = await fetch(path, {
+      headers: { Accept: "application/json" }
+    });
+    if (!response.ok) return null;
+    return await response.json();
+  } catch {
+    return null;
+  }
+}
+
+export async function loadServiceHealth() {
+  const [django, ai] = await Promise.all([
+    readHealth("/api/health/"),
+    readHealth("/health/")
+  ]);
+
+  return {
+    django: { status: django ? "online" : "offline" },
+    ai: { status: ai ? "online" : "offline" },
+    database: {
+      status: django?.database?.status || "unknown",
+      engine: django?.database?.engine || ""
+    }
+  };
+}
+
 export function createCamera(camera) {
   return apiRequest("/api/cameras/", {
     method: "POST",
