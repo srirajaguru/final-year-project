@@ -14,7 +14,19 @@ Official source: https://www.crcv.ucf.edu/projects/real-world/
 - The official benchmark provides video-level anomaly training/test splits and temporal frame annotations for test videos.
 - Training labels are weak/video-level labels. The temporal test annotations give event start/end frames for evaluation.
 
-This is the best broad benchmark for the project's general anomaly and emergency-alert objective. It is a large dataset: mirrors list archives totalling tens of GB and over 100 GB for complete copies, so check disk space before obtaining the full set. Prefer the official UCF/CRCV download page and its linked split/annotation files. Do not commit video archives to Git.
+This is the best broad benchmark for the project's general anomaly and emergency-alert objective. The official page links the original video archives and the experiment split/annotation files. The complete archive is very large (third-party mirrors report around 100 GB), so check free disk space before downloading everything. Prefer the official UCF/CRCV page and its linked Dropbox folder; do not substitute a re-labelled mirror without checking its provenance.
+
+Official files needed for the anomaly-detection protocol include:
+- `Anomaly-Videos-Part-1.zip` through `Anomaly-Videos-Part-4.zip`.
+- `Training-Normal-Videos-Part-1.zip` and `Training-Normal-Videos-Part-2.zip`.
+- `Testing_Normal_Videos.zip`.
+- `UCF_Crimes-Train-Test-Split.zip` and `Temporal_Anomaly_Annotation_for_Testing_Videos.txt`.
+
+Official links:
+- [UCF/CRCV project and download page](https://www.crcv.ucf.edu/projects/real-world/).
+- [Official linked Dropbox archive folder](https://www.dropbox.com/sh/75v5ehq4cdg5g5g/AABvnJSwZI7zXb8_myBA0CLHa?dl=0).
+
+Download the videos and split/annotation files into the local structure below. The manifest tool does not download the large archive; it validates and indexes the extracted data.
 
 ### Secondary: ShanghaiTech Campus
 
