@@ -122,6 +122,11 @@ def build_feature_cache(
                         "valid_length": valid_length,
                         "frame_count": frame_count,
                         "fps": fps,
+                        "temporal_start_frame_1": row.get("temporal_start_frame_1", ""),
+                        "temporal_end_frame_1": row.get("temporal_end_frame_1", ""),
+                        "temporal_start_frame_2": row.get("temporal_start_frame_2", ""),
+                        "temporal_end_frame_2": row.get("temporal_end_frame_2", ""),
+                        "annotation_event": row.get("annotation_event", ""),
                     })
                     continue
 
@@ -152,6 +157,11 @@ def build_feature_cache(
                 "valid_length": valid_length,
                 "frame_count": frame_count,
                 "fps": fps,
+                "temporal_start_frame_1": row.get("temporal_start_frame_1", ""),
+                "temporal_end_frame_1": row.get("temporal_end_frame_1", ""),
+                "temporal_start_frame_2": row.get("temporal_start_frame_2", ""),
+                "temporal_end_frame_2": row.get("temporal_end_frame_2", ""),
+                "annotation_event": row.get("annotation_event", ""),
             })
             if number == 1 or number % 10 == 0:
                 print(f"[{number}/{len(video_rows)}] cached {row['video_name']}")
@@ -162,6 +172,8 @@ def build_feature_cache(
     fields = [
         "video_path", "video_name", "event_class", "anomaly_label",
         "official_split", "feature_path", "valid_length", "frame_count", "fps",
+        "temporal_start_frame_1", "temporal_end_frame_1",
+        "temporal_start_frame_2", "temporal_end_frame_2", "annotation_event",
     ]
     with output_manifest.open("w", encoding="utf-8-sig", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=fields)
