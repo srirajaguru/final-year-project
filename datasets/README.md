@@ -1,99 +1,148 @@
-# Fall-detection dataset: GMDCSA-24 v2.1
+# Surveillance anomaly datasets and evaluation plan
 
-**Project scope: fall detection only.** We are not building violence detection, intrusion detection, general anomaly detection, or unrelated activity-recognition features.
+This project is **not a fall-detection-only system**. Its goal is an Edge AI-driven CCTV surveillance and emergency-alert platform that detects unusual or potentially dangerous activity, tracks people and relevant objects, applies camera-specific spatial rules, fuses temporal/spatial evidence, and presents reviewable alerts.
 
-Use **ADL (activities of daily living) only as the negative / non-fall class**. These examples are essential: a fall detector must learn not to alert for ordinary actions such as sleeping, bending to pick something up, or push-ups.
+## Dataset strategy
 
-## Recommended dataset
+### Primary: UCF-Crime
 
-- **Name:** GMDCSA-24
-- **Version:** v2.1
-- **Zenodo record:** https://zenodo.org/records/13354453
-- **DOI:** https://doi.org/10.5281/zenodo.13354453
-- **Archive:** approximately 1.1 GB
-- **License:** Creative Commons Attribution 4.0 International (CC BY 4.0)
-- **Videos:** 160 MP4 clips across four subjects and three home environments
-- **CSV metadata:** per-clip class descriptions and start/end time ranges for activities, including falling
+Official source: https://www.crcv.ucf.edu/projects/real-world/
 
-The dataset was recorded using a fixed, low-resolution webcam in indoor home environments. It is a useful first benchmark for a fixed-camera indoor fall detector, but it is not a substitute for testing on the actual CCTV cameras and scenes where the finished system will run.
+- 1,900 long, untrimmed surveillance videos and approximately 128 hours.
+- 13 anomaly categories plus normal activities.
+- Categories: Abuse, Arrest, Arson, Assault, Burglary, Explosion, Fighting, RoadAccidents, Robbery, Shooting, Shoplifting, Stealing and Vandalism.
+- The official benchmark provides video-level anomaly training/test splits and temporal frame annotations for test videos.
+- Training labels are weak/video-level labels. The temporal test annotations give event start/end frames for evaluation.
 
-## Important class-count discrepancy
+This is the best broad benchmark for the project's general anomaly and emergency-alert objective. It is a large dataset: mirrors list archives totalling tens of GB and over 100 GB for complete copies, so check disk space before obtaining the full set. Prefer the official UCF/CRCV download page and its linked split/annotation files. Do not commit video archives to Git.
 
-The v2.1 GitHub release folder tree contains 160 clips. Counting the actual class folders gives:
+### Secondary: ShanghaiTech Campus
 
-| Subject | ADL folder | Fall folder | Total |
-|---|---:|---:|---:|
-| Subject 1 | 16 | 16 | 32 |
-| Subject 2 | 23 | 25 | 48 |
-| Subject 3 | 22 | 21 | 43 |
-| Subject 4 | 20 | 17 | 37 |
-| **Total by folder names** | **81** | **79** | **160** |
+Official project page: https://svip-lab.github.io/dataset/campus_dataset.html
 
-The GMDCSA-24 paper abstract reports 81 falls and 79 ADL clips, which is the reverse of the v2.1 repository folder totals. Do not silently assume these counts are interchangeable. The downloader reports the actual extracted folder counts; before training, use the CSV descriptions and inspect the labels for consistency. Keep the final audited manifest with the experiment results.
+- 13 campus scenes with different camera angles and lighting.
+- 330 training videos and 107 test videos.
+- 130 abnormal events with pixel-level ground truth.
+- Includes sudden-motion anomalies such as chasing and brawling.
 
-## Download on Windows
+Use this dataset to evaluate scene-level anomaly localization and cross-scene robustness. It is complementary to UCF-Crime; it does not provide the same 13-class crime taxonomy.
 
-From the repository root in PowerShell:
+### Lightweight regression benchmark: CUHK Avenue
+
+Official project page: https://jiaya.me/file/archive/projects/detectabnormal/dataset.html
+
+- 16 normal training videos and 21 testing videos.
+- 30,652 total frames.
+- Testing includes strange actions, wrong-direction movement and abnormal objects.
+- Test annotations include bounding rectangles for abnormal regions.
+
+Use Avenue for an early end-to-end video and spatial-localization check. Its single campus-avenue setting is not sufficient by itself to claim broad CCTV generalization.
+
+### Optional specialist benchmark: XD-Violence
+
+Official project page: https://roc-ng.github.io/XD-Violence/
+
+- 4,754 untrimmed videos and 217 hours.
+- Weakly labelled, multi-label violent-event videos with audio.
+- Categories include abuse, car accident, explosion, fighting, riot and shooting.
+
+Use only when evaluating a violence-specific branch. The current project is visual; audio is not implemented, so do not claim audio-visual performance.
+
+### Optional event/activity benchmark: VIRAT
+
+Official source: https://viratdata.org/
+
+VIRAT contains realistic ground/aerial surveillance footage and human/vehicle activities. Ground-camera release access is subject to its data protection agreement. It is useful later for person/vehicle interaction and activity evaluation.
+
+### Optional fall-only add-on: GMDCSA24
+
+GMDCSA24 can be retained as an auxiliary dataset for a future possible-fall submodule. It is not the primary dataset or the definition of the project.
+
+## Local folder layout
+
+Obtain datasets from their official source pages, then organize them locally:
+
+```text
+datasets/
+  raw/
+    UCF_Crime/
+      Videos/
+        Abuse/
+        Arrest/
+        Arson/
+        Assault/
+        Burglary/
+        Explosion/
+        Fighting/
+        RoadAccidents/
+        Robbery/
+        Shooting/
+        Shoplifting/
+        Stealing/
+        Vandalism/
+        Training_Normal_Videos_Anomaly/
+        Testing_Normal_Videos_Anomaly/
+      UCF_Crimes-Train-Test-Split/
+        Anomaly_Detection_splits/
+          Anomaly_Train.txt
+          Anomaly_Test.txt
+        Temporal_Anomaly_Annotation_for_Testing_Videos.txt
+    ShanghaiTech/
+    Avenue/
+  manifests/
+```
+
+Folder names differ slightly across mirrors. The manifest builder below uses parent folder names or UCF-Crime filename prefixes to infer event labels, and reads official split/temporal files when present.
+
+## Build the UCF-Crime manifest
+
+From the repository root:
 
 ```powershell
 cd D:\Projects\myprojects
-powershell -ExecutionPolicy Bypass -File .\tools\download_gmdcsa24.ps1
+python tools\build_ucf_crime_manifest.py --root datasets\raw\UCF_Crime
 ```
 
-The script:
-1. Downloads the v2.1 Zenodo archive.
-2. Verifies the MD5 checksum published by Zenodo.
-3. Extracts into `datasets/raw/GMDCSA24-v2.1/`.
-4. Checks for 160 MP4 files and the eight subject-level CSV files.
-5. Reports the number of videos in the `Fall` and `ADL` directories.
+It creates:
+- `datasets/manifests/ucf_crime_manifest.csv`
+- `datasets/manifests/ucf_crime_manifest.summary.json`
 
-To replace a damaged archive or re-extract it:
+The script only indexes files. It does not download, move, modify, or upload video data. Check that the summary contains all event categories and normal videos; any `unassigned` rows or split conflicts must be reviewed before training.
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\tools\download_gmdcsa24.ps1 -Force
-```
+## How the datasets fit the actual model
 
-All downloaded data remains local under `datasets/`, which is ignored by Git. Do not commit raw videos or private footage to the repository.
+The intended processing sequence remains:
 
-## Fall-only model target
+1. YOLOv11 detection.
+2. ByteTrack identity tracking.
+3. Temporal analysis (movement, speed changes, persistence/loitering and track behaviour).
+4. Spatial analysis (camera-calibrated zones, entry/exit and object/person relationships).
+5. Incident fusion (combine evidence and suppress duplicate/noisy events).
+6. Selective ViT feature extraction for fused candidates.
+7. A trained lightweight temporal/anomaly scoring head using ViT features plus track/scene features.
+8. Confidence thresholding, alert creation, Django ingestion and human review.
 
-The only target classification is:
+The current code implements YOLO person detection, ByteTrack, a basic sudden-movement signal, one example restricted-zone polygon, incident fusion and frozen ViT embeddings. **It does not yet implement a trained general anomaly classifier or a 13-class event classifier.** ViT embeddings are features, not predictions. The current track-level temporal/spatial rules cannot reliably identify every UCF-Crime category, and the default polygon must be calibrated for each camera.
 
-- `FALL`: a fall event.
-- `NON_FALL`: an ADL action, including difficult fall-like normal actions.
+For CPU development, begin with a small sample of clips across normal and several anomaly categories, sample frames at a low fixed rate, cache frozen features, and train a lightweight head. Do not fine-tune the full ViT or process all 128 hours on the laptop initially. Then expand to the official UCF-Crime test split and the secondary multi-scene benchmarks.
 
-The CSV time ranges should be used to identify the fall portion of a clip. For each video, preserve both the clip-level label and the event start/end time. Do not treat every frame of a fall-labelled clip as a fall frame: the beginning of the clip can show a normal action before the fall occurs.
+## Validation protocol
 
-## Planned fall-detection pipeline
+Do not randomly split adjacent clips/segments from the same source video across training and testing. Use official UCF-Crime anomaly train/test split files and preserve official temporal annotations for testing. For multi-class event recognition, use the official four-fold action-recognition splits.
 
-1. **YOLOv11:** detect the person.
-2. **ByteTrack:** maintain a consistent person track.
-3. **Fall-specific temporal and posture features:** measure rapid vertical descent, change in bounding-box height/width, body orientation or pose where available, and whether the person remains on the ground.
-4. **ViT:** extract visual features from selected frames/crops. The existing ViT service currently produces a 768-dimensional embedding; it is not itself a fall classifier.
-5. **Fall-vs-non-fall classifier:** train and validate a lightweight classifier using the labelled dataset and the temporal features.
-6. **Temporal decision logic:** require consistent evidence across adjacent frames to reduce one-frame false alarms.
-7. **Django + React:** store and display a fall candidate alert for human review.
+Report:
+- Video-level anomaly precision, recall, F1 and ROC-AUC.
+- Segment/frame-level ROC-AUC or event temporal-overlap recall using the official temporal annotations.
+- Per-category precision/recall/F1 for any event classifier.
+- False alerts per video/hour and missed event count.
+- Average CPU processing FPS/latency and peak memory.
+- Per-camera calibration results and robustness on unseen scenes.
 
-The current prototype still contains a restricted-area-entry spatial rule and uses sudden movement as a possible-fall signal. Those are not sufficient to claim fall detection. The restricted-area rule is outside this project's target and should be removed or replaced by fall-specific posture/spatial features in the fall-focused implementation.
+A successful upload to Django proves integration, not model accuracy. The project should only claim detection of event types supported by measured held-out results. Human verification remains required for emergency alerts.
 
-## Evaluation protocol
+## References
 
-Use **subject-held-out evaluation**, not a random clip split:
-
-- Four folds; each fold holds out one entire subject for testing.
-- Use the other three subjects for training and carefully selected validation.
-- Do not tune thresholds using the held-out subject.
-- Report the confusion matrix, precision, recall/sensitivity, F1-score, specificity, and false alerts per video or per hour.
-- Prioritize fall recall, but do not ignore false positives on difficult ADL clips.
-- Record inference speed (FPS), processing latency, and CPU memory use on the target laptop.
-- Report per-subject results as well as the average. With only four subjects, describe the dataset's limited subject diversity as a limitation.
-
-After benchmark testing, run a separate test using the actual webcam/IP CCTV camera and scenes. A good score on GMDCSA-24 alone does not prove reliable CCTV performance.
-
-## Dataset and paper citations
-
-Alam, E., Sufian, A., Dutta, P., Leo, M., & Hameed, I. A. (2024). *GMDCSA-24: A dataset for human fall detection in videos*. Data in Brief, 57, 110892. https://doi.org/10.1016/j.dib.2024.110892
-
-Dataset release: Ekram Alam (2024), *GMDCSA24-A-Dataset-for-Human-Fall-Detection-in-Videos*, v2.1, Zenodo. https://doi.org/10.5281/zenodo.13354453
-
-Retain the dataset's CC BY 4.0 attribution when using or redistributing derived material.
+- W. Sultani, C. Chen and M. Shah, "Real-World Anomaly Detection in Surveillance Videos," CVPR 2018. Official dataset page: https://www.crcv.ucf.edu/projects/real-world/
+- W. Liu, W. Luo, D. Lian and S. Gao, "Future Frame Prediction for Anomaly Detection — A New Baseline," CVPR 2018. ShanghaiTech project page: https://svip-lab.github.io/dataset/campus_dataset.html
+- C. Lu, J. Shi and J. Jia, "Abnormal Event Detection at 150 FPS in MATLAB," ICCV 2013. Avenue project page: https://jiaya.me/file/archive/projects/detectabnormal/dataset.html
+- P. Wu et al., "Not only Look, but also Listen: Learning Multimodal Violence Detection under Weak Supervision," ECCV 2020. XD-Violence page: https://roc-ng.github.io/XD-Violence/
