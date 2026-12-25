@@ -30,7 +30,7 @@ def send_alerts():
     for item in alerts:
         incident_type = item.get("incident_type")
         if incident_type == "SUDDEN_MOVEMENT":
-            incident_type = "POSSIBLE_FALL_CANDIDATE"
+            incident_type = "SUDDEN_MOVEMENT_ANOMALY"
 
         description = (
             "AI-generated surveillance incident candidate. "
