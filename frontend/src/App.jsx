@@ -241,9 +241,10 @@ function VideoAnalysis({ onRefresh }) {
             ["02", "ByteTrack tracking", "Maintain object identities"],
             ["03", "Temporal + spatial analysis", "Analyze movement and zone entry"],
             ["04", "Incident fusion", "Combine candidate signals"],
-            ["05", "Vision Transformer", "Extract selected crop embeddings"],
-            ["06", "Django synchronization", "Store incident and alert records"]
-          ].map((step, index) => <div className="pipeline-step" key={step[0]}><span>{step[0]}</span><div><b>{step[1]}</b><small>{step[2]}</small></div>{index < 5 && <i />}</div>)}
+            ["05", "Vision Transformer", "Extract selected crop and full-frame features"],
+            ["06", "MIL anomaly scoring", "Score full-video frames when a trained checkpoint exists"],
+            ["07", "Django synchronization", "Store incident and alert records"]
+          ].map((step, index) => <div className="pipeline-step" key={step[0]}><span>{step[0]}</span><div><b>{step[1]}</b><small>{step[2]}</small></div>{index < 6 && <i />}</div>)}
         </div>
       </section>
     </div>
