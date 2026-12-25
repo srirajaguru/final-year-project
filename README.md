@@ -24,7 +24,7 @@ Temporal Analysis -------- Spatial Analysis
                   |
        Django REST API + PostgreSQL
                   |
-          React dashboard (planned)
+          React dashboard
 ```
 
 **Important:** The current ViT integration extracts 768-dimensional embeddings for candidate crops. It does not yet classify falls, violence, or other incidents. Sudden movement is recorded as `POSSIBLE_FALL_CANDIDATE` and requires human review.
@@ -158,4 +158,4 @@ Dashboard-facing endpoints require Django authentication. React login/OTP is not
 
 ## Current development scope
 
-This branch integrates the corrected AI pipeline with Django alert ingestion. React dashboard and SMTP email OTP are subsequent development stages.
+The repository includes the AI processing pipeline, Django ingestion backend, and React dashboard. The next validation milestone is training and evaluating fall-versus-ADL classification using the dataset protocol in `datasets/README.md`. SMTP email OTP, calibrated per-camera zones, and production hardening remain future work.
