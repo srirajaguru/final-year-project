@@ -1,35 +1,38 @@
 # Edge AI-Driven Smart CCTV Surveillance and Emergency Alert System
 
-## Current architecture
+## Project focus: fall detection
+
+The project's only incident-detection objective is **human fall detection from fixed-camera video**. Activities of Daily Living (ADL) are used as the non-fall class so that ordinary actions are not incorrectly reported as falls. Violence, intrusion, restricted-area monitoring, and general anomaly detection are outside the project scope.
+
+## Target architecture
 
 ```text
-Video Input
-   |
-YOLOv11 Detection
-   |
-ByteTrack Object Tracking
-   |
-Temporal Analysis -------- Spatial Analysis
-          \                 /
-            Incident Fusion
-                  |
-       Select candidate person crops
-                  |
-       Vision Transformer (ViT)
-          768-D feature embeddings
-                  |
-        Final alert enrichment
-                  |
-       FastAPI AI Processing Service
-                  |
-       Django REST API + PostgreSQL
-                  |
-          React dashboard
+CCTV / Webcam Video
+        |
+YOLOv11 Person Detection
+        |
+ByteTrack Person Tracking
+        |
+Fall-specific Temporal + Posture Features
+        |
+Selected Frame / Person Crops
+        |
+Vision Transformer (ViT) Feature Embeddings
+        |
+Trained FALL vs NON_FALL Classifier
+        |
+Temporal Confirmation / False-Alarm Reduction
+        |
+FastAPI AI Service
+        |
+Django REST API + PostgreSQL
+        |
+React Dashboard + Human-reviewed Alert
 ```
 
-**Important:** The current ViT integration extracts 768-dimensional embeddings for candidate crops. It does not yet classify falls, violence, or other incidents. Sudden movement is recorded as `POSSIBLE_FALL_CANDIDATE` and requires human review.
+**Current implementation status:** the existing prototype detects people, tracks them, identifies sudden movement, applies a sample restricted-area rule, fuses candidate signals, and extracts 768-dimensional ViT embeddings. It does **not** yet contain a trained fall-vs-non-fall classifier. A sudden movement or ViT embedding is not proof of a fall. The restricted-area rule is legacy prototype logic and is outside the fall-only project scope; it must be replaced with fall-specific posture/spatial features before final validation.
 
-The restricted-area polygon in `ai_engine/api/processor.py` is an example normalized zone. Calibrate it for each camera before real-world use.
+The recommended benchmark is GMDCSA-24 v2.1. See `datasets/README.md` for the verified downloader, CSV time annotations, class-count discrepancy, and subject-held-out evaluation plan.
 
 ## Repository layout
 
@@ -158,4 +161,4 @@ Dashboard-facing endpoints require Django authentication. React login/OTP is not
 
 ## Current development scope
 
-The repository includes the AI processing pipeline, Django ingestion backend, and React dashboard. The next validation milestone is training and evaluating fall-versus-ADL classification using the dataset protocol in `datasets/README.md`. SMTP email OTP, calibrated per-camera zones, and production hardening remain future work.
+The repository includes the AI processing pipeline, Django ingestion backend, and React dashboard. The next milestone is a fall-only classifier trained and evaluated using GMDCSA-24 v2.1 and subject-held-out testing. Live-camera validation, fall-alert notification delivery, SMTP email OTP, and production hardening remain future work. Do not add unrelated incident categories.
