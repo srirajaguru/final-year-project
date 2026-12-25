@@ -100,7 +100,7 @@ def load_official_splits(root: Path) -> dict[str, str]:
     result: dict[str, str] = {}
     for split_name, split in (("Anomaly_Train.txt", "train"), ("Anomaly_Test.txt", "test")):
         for path in root.rglob(split_name):
-            if "anomaly_detection_splits" in compact(str(path.parent)):
+            if "anomalydetectionsplits" in compact(str(path.parent)):
                 _read_split_file(path, split, result)
     return result
 
