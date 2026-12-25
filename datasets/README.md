@@ -188,6 +188,28 @@ The evaluator uses the threshold selected on the training-only validation subset
 
 The feature extractor uses full-frame ViT embeddings to capture scene context. The existing real-time prototype's selective person-crop embeddings remain a separate feature stream; do not treat either embedding as an event label.
 
+## Live FastAPI integration
+
+The trained checkpoint is automatically read from:
+
+```text
+datasets/models/ucf_crime_mil.pt
+```
+
+After creating the checkpoint, restart FastAPI and upload a video through the React Video Analysis page or `POST /process-video/`. The live processor:
+1. Samples up to 16 full frames uniformly across the video.
+2. Extracts 768-dimensional embeddings with the same frozen ViT model used during training.
+3. Loads the MIL checkpoint on CPU and scores the frame sequence.
+4. Uses the threshold saved from the training-only validation subset.
+5. Creates one `GENERAL_ANOMALY` candidate if the video score meets or exceeds that threshold.
+6. Sends the candidate to Django with the score, threshold and human-review requirement.
+
+The React processing report displays the model status, video score, threshold and sampled-frame count. FastAPI's `/health/` response exposes `general_anomaly_model.status`. If the checkpoint is absent, the model reports `checkpoint_missing`, no full-frame ViT inference is performed, and the existing YOLO/ByteTrack/temporal/spatial rule pipeline continues.
+
+To point FastAPI at a checkpoint elsewhere, set `UCF_CRIME_MIL_CHECKPOINT` in its environment before starting the service. The scorer is loaded lazily on the first processed video and stays in memory for subsequent requests.
+
+The live model produces a **video-level NORMAL-versus-ANOMALOUS candidate**, not a 13-class crime prediction. The top-scoring sampled frame timestamp is attached as supporting context; it is not an exact event boundary. Do not describe a score as a confirmed emergency. Human verification remains required.
+
 ## Validation protocol
 
 Do not randomly split adjacent clips/segments from the same source video across training and testing. Use official UCF-Crime anomaly train/test split files and preserve official temporal annotations for testing. For multi-class event recognition, use the official four-fold action-recognition splits.
