@@ -217,6 +217,8 @@ def process_video(video_path):
     else:
         anomaly_sample_indices = set()
 
+    anomaly_model_initial_status = anomaly_runtime.get_status()
+    anomaly_model_available = anomaly_model_initial_status.get("available", False)
     sampled_video_frames = []
     sampled_video_frame_indices = []
 
@@ -241,7 +243,8 @@ def process_video(video_path):
         # Sampling is independent of person detections, so scene anomalies are retained.
         zero_based_frame_index = frame_count - 1
         if (
-            frame is not None
+            anomaly_model_available
+            and frame is not None
             and zero_based_frame_index in anomaly_sample_indices
             and len(sampled_video_frames) < max_anomaly_frames
         ):
@@ -317,8 +320,8 @@ def process_video(video_path):
     )
 
     # Stage 7: score the whole video with the trained MIL head when a checkpoint exists.
-    anomaly_model_result = anomaly_runtime.get_status()
-    if anomaly_model_result.get("available") and sampled_video_frames:
+    anomaly_model_result = anomaly_model_initial_status
+    if anomaly_model_available and sampled_video_frames:
         try:
             full_frame_embeddings = get_vit_service().extract_frame_features(
                 sampled_video_frames, batch_size=4
