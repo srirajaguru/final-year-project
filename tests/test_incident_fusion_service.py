@@ -27,6 +27,30 @@ class IncidentFusionServiceTests(unittest.TestCase):
         self.assertEqual(alert["evidence"], ["SUDDEN_MOVEMENT"])
         self.assertTrue(alert["requires_human_review"])
 
+    def test_video_level_mil_candidate_is_general_and_requires_review(self):
+        service = IncidentFusionService()
+        result = {
+            "video_score": 0.87,
+            "threshold": 0.62,
+            "model": "UCF-Crime ViT + MIL video anomaly scorer",
+        }
+        alert = service.add_video_anomaly_candidate(result, timestamp=12.5)
+        self.assertEqual(alert["incident_type"], "GENERAL_ANOMALY")
+        self.assertIsNone(alert["track_id"])
+        self.assertEqual(alert["timestamp"], 12.5)
+        self.assertEqual(alert["anomaly_score"], 0.87)
+        self.assertTrue(alert["requires_human_review"])
+        self.assertEqual(alert["severity"], "MEDIUM")
+
+    def test_video_level_mil_candidate_is_not_created_below_threshold(self):
+        service = IncidentFusionService()
+        alert = service.add_video_anomaly_candidate({
+            "video_score": 0.21,
+            "threshold": 0.62,
+        })
+        self.assertIsNone(alert)
+        self.assertEqual(service.alerts, [])
+
     def test_vit_enrichment_is_after_fusion_and_metadata_only(self):
         service = IncidentFusionService()
         result = service.fuse_events(
