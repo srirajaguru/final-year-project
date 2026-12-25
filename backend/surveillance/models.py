@@ -21,10 +21,31 @@ class Camera(models.Model):
 class Incident(models.Model):
     INCIDENT_TYPES = [
         ("RESTRICTED_AREA_ENTRY", "Restricted Area Entry"),
-        ("POSSIBLE_FALL_CANDIDATE", "Possible Fall Candidate"),
-        ("FALL_DETECTION", "Fall Detection"),
-        ("VIOLENCE", "Violence"),
+        ("SUDDEN_MOVEMENT_ANOMALY", "Sudden Movement Anomaly"),
+        ("LOITERING", "Loitering"),
+        ("CROWD_ANOMALY", "Crowd Anomaly"),
+        ("VEHICLE_ANOMALY", "Vehicle Anomaly"),
+        ("POSSIBLE_VIOLENCE", "Possible Violence"),
+        ("GENERAL_ANOMALY", "General Anomaly"),
         ("MULTIPLE_SIGNALS", "Multiple Signals"),
+        # Legacy choices retained so previously stored records remain valid.
+        ("POSSIBLE_FALL_CANDIDATE", "Legacy: Possible Fall Candidate"),
+        ("FALL_DETECTION", "Legacy: Fall Detection"),
+        ("VIOLENCE", "Legacy: Violence"),
+        # UCF-Crime event classes supported by the planned learned event head.
+        ("ABUSE", "Abuse"),
+        ("ARREST", "Arrest"),
+        ("ARSON", "Arson"),
+        ("ASSAULT", "Assault"),
+        ("BURGLARY", "Burglary"),
+        ("EXPLOSION", "Explosion"),
+        ("FIGHTING", "Fighting"),
+        ("ROAD_ACCIDENT", "Road Accident"),
+        ("ROBBERY", "Robbery"),
+        ("SHOOTING", "Shooting"),
+        ("SHOPLIFTING", "Shoplifting"),
+        ("STEALING", "Stealing"),
+        ("VANDALISM", "Vandalism"),
     ]
     SEVERITY_LEVELS = [
         ("LOW", "Low"),
