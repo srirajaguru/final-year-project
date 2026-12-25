@@ -1,7 +1,7 @@
 import hmac
 import os
 
-from django.db import IntegrityError, transaction
+from django.db import DatabaseError, IntegrityError, connection, transaction
 from django.utils import timezone
 from rest_framework import status, viewsets
 from rest_framework.decorators import api_view, permission_classes
@@ -20,9 +20,21 @@ from .serializers import (
 @api_view(["GET"])
 @permission_classes([AllowAny])
 def health_check(request):
+    database_status = "connected"
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1")
+            cursor.fetchone()
+    except DatabaseError:
+        database_status = "disconnected"
+
     return Response({
-        "status": "success",
+        "status": "healthy" if database_status == "connected" else "degraded",
         "message": "Smart CCTV backend is running",
+        "database": {
+            "status": database_status,
+            "engine": connection.vendor,
+        },
         "timestamp": timezone.now().isoformat(),
     })
 
