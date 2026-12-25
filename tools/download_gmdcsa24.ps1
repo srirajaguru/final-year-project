@@ -1,5 +1,5 @@
 <#
-Downloads and verifies the GMDCSA24 fall-detection dataset (version 1.1.0).
+Downloads and verifies the GMDCSA-24 fall-detection dataset (version v2.1).
 Dataset files are stored under datasets/ and are intentionally not committed to Git.
 #>
 [CmdletBinding()]
@@ -37,7 +37,7 @@ if (Test-Path $ArchivePath) {
 }
 
 if ($downloadNeeded) {
-    Write-Host "Downloading GMDCSA24 v2.1 (approximately 985 MB)..."
+    Write-Host "Downloading GMDCSA-24 v2.1 (approximately 1.1 GB)..."
     & curl.exe --fail --location --retry 3 --retry-delay 5 --output $ArchivePath $DownloadUrl
     if ($LASTEXITCODE -ne 0) {
         throw "Dataset download failed. Check your internet connection and retry."
@@ -75,13 +75,16 @@ if ($existingVideos.Count -ne $ExpectedVideoCount) {
 
 $videoFiles = @(Get-ChildItem -LiteralPath $ExtractDir -Filter "*.mp4" -File -Recurse)
 $csvFiles = @(Get-ChildItem -LiteralPath $ExtractDir -Filter "*.csv" -File -Recurse)
-$actorFolders = @(Get-ChildItem -LiteralPath $ExtractDir -Directory -Recurse | Where-Object { $_.Name -match "^Actor [1-4]$" })
+$subjectFolders = @(Get-ChildItem -LiteralPath $ExtractDir -Directory -Recurse | Where-Object { $_.Name -match "^Subject [1-4]$" })
 
 if ($videoFiles.Count -ne $ExpectedVideoCount) {
     throw "Expected $ExpectedVideoCount MP4 files after extraction, found $($videoFiles.Count). Inspect the archive before continuing."
 }
 if ($csvFiles.Count -lt 8) {
     throw "Expected the subject ADL/Fall CSV descriptions. Found only $($csvFiles.Count) CSV files."
+}
+if ($subjectFolders.Count -ne 4) {
+    throw "Expected four subject folders (Subject 1 to Subject 4), found $($subjectFolders.Count)."
 }
 
 $fallCount = @($videoFiles | Where-Object { $_.Directory.Name -ieq "Fall" }).Count
@@ -98,5 +101,5 @@ Write-Host "Fall folder videos: $fallCount"
 Write-Host "ADL folder videos : $adlCount"
 Write-Host "CSV files: $($csvFiles.Count)"
 Write-Host "Extracted to: $ExtractDir"
-Write-Host "Actor folders found: $($actorFolders.Count)"
+Write-Host "Subject folders found: $($subjectFolders.Count)"
 Write-Host "Do not commit datasets/ to Git."
