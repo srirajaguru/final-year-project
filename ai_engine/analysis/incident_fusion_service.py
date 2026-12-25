@@ -67,6 +67,38 @@ class IncidentFusionService:
             "alerts": self.alerts,
         }
 
+    def add_video_anomaly_candidate(self, anomaly_result, timestamp=None):
+        """Append one general video-level anomaly candidate from the trained MIL head."""
+        score = float(anomaly_result["video_score"])
+        threshold = float(anomaly_result["threshold"])
+        if not 0.0 <= score <= 1.0 or not 0.0 <= threshold <= 1.0:
+            raise ValueError("Anomaly score and threshold must be between 0 and 1.")
+        if score < threshold:
+            return None
+
+        alert = {
+            "alert_id": f"AI-{self.run_id}-{len(self.alerts) + 1:05d}",
+            "track_id": None,
+            "timestamp": None if timestamp is None else round(float(timestamp), 3),
+            "incident_type": "GENERAL_ANOMALY",
+            # Severity is deliberately conservative until event-specific calibration.
+            "severity": "MEDIUM",
+            "evidence": [
+                "UCF_CRIME_MIL_VIDEO_ANOMALY",
+                f"ANOMALY_SCORE:{score:.4f}",
+                f"MODEL_THRESHOLD:{threshold:.4f}",
+            ],
+            "vit_features_available": True,
+            "vit_feature_dimensions": 768,
+            "anomaly_score": round(score, 6),
+            "anomaly_threshold": round(threshold, 6),
+            "model_name": anomaly_result.get("model", "UCF-Crime MIL"),
+            "status": "PENDING_REVIEW",
+            "requires_human_review": True,
+        }
+        self.alerts.append(alert)
+        return alert
+
     def attach_vit_features(self, alerts, feature_track_ids, feature_dimensions=768):
         """Attach embedding availability only; never infer a class from embeddings."""
         available = {int(track_id) for track_id in feature_track_ids}
