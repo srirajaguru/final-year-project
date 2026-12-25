@@ -205,7 +205,11 @@ def process_video(video_path):
     if diagonal <= 0:
         raise RuntimeError("Invalid video dimensions.")
 
-    max_anomaly_frames = max(1, int(os.getenv("ANOMALY_MAX_SAMPLE_FRAMES", "16")))
+    try:
+        configured_sample_count = int(os.getenv("ANOMALY_MAX_SAMPLE_FRAMES", "16"))
+    except ValueError:
+        configured_sample_count = 16
+    max_anomaly_frames = max(1, min(configured_sample_count, 64))
     if total_frame_count > 0:
         anomaly_sample_indices = set(
             np.linspace(
