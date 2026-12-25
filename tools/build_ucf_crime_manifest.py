@@ -37,6 +37,7 @@ NORMAL_MARKERS = {
     "testingnormalvideosanomaly",
     "trainingnormal",
     "testingnormal",
+    "normalvideosforeventrecognition",
 }
 FIELDNAMES = [
     "video_path",
