@@ -5,7 +5,7 @@ import {
   Plus, RefreshCw, Search, ShieldCheck, UploadCloud, Video, X, Zap
 } from "lucide-react";
 import {
-  apiRequest, clearStoredAuth, getStoredAuth, loadDashboardData,
+  apiRequest, clearStoredAuth, getStoredAuth, loadDashboardData, loadServiceHealth,
   signIn, updateAlert, uploadVideo, createCamera
 } from "./api";
 
@@ -35,6 +35,36 @@ function formatDate(value) {
 
 function humanize(value) {
   return String(value || "Unknown").toLowerCase().replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+const EMPTY_HEALTH = {
+  django: { status: "checking" },
+  ai: { status: "checking" },
+  database: { status: "checking", engine: "" }
+};
+
+function healthStatusLabel(status) {
+  const labels = {
+    checking: "Checking",
+    online: "Online",
+    offline: "Offline",
+    connected: "Connected",
+    disconnected: "Disconnected",
+    unknown: "Unknown"
+  };
+  return labels[status] || "Unknown";
+}
+
+function overallHealth(health) {
+  const statuses = [health.django.status, health.ai.status, health.database.status];
+  if (statuses.includes("checking")) return { tone: "checking", label: "Checking services" };
+  if (statuses.every((status) => ["online", "connected"].includes(status))) {
+    return { tone: "online", label: "All services online" };
+  }
+  if (statuses.every((status) => ["offline", "disconnected"].includes(status))) {
+    return { tone: "offline", label: "Services offline" };
+  }
+  return { tone: "degraded", label: "Service issue detected" };
 }
 
 function Pill({ value }) {
@@ -95,7 +125,7 @@ function Login({ onLogin }) {
   );
 }
 
-function Sidebar({ page, setPage, onLogout, open, setOpen }) {
+function Sidebar({ page, setPage, onLogout, open, setOpen, health }) {
   return (
     <>
       {open && <button className="backdrop" aria-label="Close menu" onClick={() => setOpen(false)} />}
@@ -116,7 +146,7 @@ function Sidebar({ page, setPage, onLogout, open, setOpen }) {
           })}
         </nav>
         <div className="sidebar-bottom">
-          <div className="pipeline-chip"><span><Activity size={17} /></span><div><b>AI pipeline</b><small>Connected locally</small></div><i /></div>
+          <div className="pipeline-chip"><span><Activity size={17} /></span><div><b>AI pipeline</b><small>{healthStatusLabel(health.ai.status)}</small></div><i className={"health-dot-" + health.ai.status} /></div>
           <button className="logout-link" onClick={onLogout}><LogOut size={17} /> Sign out</button>
           <small className="version-label">SENTINEL · PHASE 2</small>
         </div>
@@ -125,13 +155,14 @@ function Sidebar({ page, setPage, onLogout, open, setOpen }) {
   );
 }
 
-function Header({ page, cameraCount, refreshing, onRefresh, onMenu }) {
+function Header({ page, cameraCount, refreshing, onRefresh, onMenu, health }) {
   const copy = PAGE_COPY[page] || PAGE_COPY.Overview;
+  const serviceSummary = overallHealth(health);
   return <header className="header">
     <button className="mobile-menu" onClick={onMenu} aria-label="Open menu"><Menu size={20} /></button>
     <div className="header-title"><div className="breadcrumb">WORKSPACE <span>/</span> {page.toUpperCase()}</div><h1>{copy[0]}</h1><p>{copy[1]}</p></div>
     <div className="header-actions">
-      <span className="service-online"><i /> Services online</span>
+      <span className={"service-online service-" + serviceSummary.tone}><i /> {serviceSummary.label}</span>
       <span className="camera-counter"><Camera size={15} /><b>{cameraCount}</b> cameras</span>
       <button className="icon-button" onClick={onRefresh} disabled={refreshing} title="Refresh data"><RefreshCw size={17} className={refreshing ? "spin" : ""} /></button>
       <span className="user-avatar">OP</span>
@@ -143,7 +174,7 @@ function Metric({ icon: Icon, label, value, note, tone }) {
   return <article className="metric-card"><span className={"metric-icon " + tone}><Icon size={19} /></span><small>{label}</small><strong>{value}</strong><em>{note}</em></article>;
 }
 
-function Overview({ data, navigate }) {
+function Overview({ data, navigate, health }) {
   const newAlerts = data.alerts.filter((alert) => alert.status === "NEW").length;
   const highSeverity = data.incidents.filter((item) => ["HIGH", "CRITICAL"].includes(item.severity)).length;
   const recent = [...data.incidents].sort((a, b) => new Date(b.created_at || b.occurred_at) - new Date(a.created_at || a.occurred_at)).slice(0, 6);
@@ -184,10 +215,10 @@ function Overview({ data, navigate }) {
         {groups.length === 0 ? <Empty title="Waiting for data" detail="Incident categories will appear here." /> :
           <div className="distribution">{groups.map(([name, count]) => <div key={name}><div className="distribution-label"><span>{humanize(name)}</span><b>{count}</b></div><div className="bar-track"><i style={{ width: (count / data.incidents.length * 100) + "%" }} /></div></div>)}</div>}
       </section>
-      <section className="panel"><div className="panel-heading"><div><h3>System components</h3><p>Local development services</p></div><Pill value="online" /></div>
-        <div className="component"><span><ShieldCheck size={17} /></span><div><b>Django backend</b><small>REST API · Port 8001</small></div><em>Online</em></div>
-        <div className="component"><span><Zap size={17} /></span><div><b>FastAPI AI service</b><small>Video processing · Port 8000</small></div><em>Online</em></div>
-        <div className="component"><span><Activity size={17} /></span><div><b>PostgreSQL</b><small>Incident and alert storage</small></div><em>Connected</em></div>
+      <section className="panel"><div className="panel-heading"><div><h3>System components</h3><p>Live connectivity checks</p></div><span className={"health-summary health-" + overallHealth(health).tone}>{overallHealth(health).label}</span></div>
+        <div className="component"><span><ShieldCheck size={17} /></span><div><b>Django backend</b><small>REST API · Port 8001</small></div><em className={"health-label health-" + health.django.status}>{healthStatusLabel(health.django.status)}</em></div>
+        <div className="component"><span><Zap size={17} /></span><div><b>FastAPI AI service</b><small>Video processing · Port 8000</small></div><em className={"health-label health-" + health.ai.status}>{healthStatusLabel(health.ai.status)}</em></div>
+        <div className="component"><span><Activity size={17} /></span><div><b>{health.database.engine === "postgresql" ? "PostgreSQL" : health.database.engine ? health.database.engine.toUpperCase() : "Database"}</b><small>Connection checked by Django</small></div><em className={"health-label health-" + health.database.status}>{healthStatusLabel(health.database.status)}</em></div>
       </section>
     </div>
   </div>;
@@ -364,6 +395,7 @@ export default function App() {
   const [authenticated, setAuthenticated] = useState(Boolean(getStoredAuth()));
   const [page, setPage] = useState("Overview");
   const [data, setData] = useState({ cameras: [], incidents: [], alerts: [] });
+  const [health, setHealth] = useState(EMPTY_HEALTH);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
@@ -371,19 +403,27 @@ export default function App() {
   const refresh = useCallback(async () => {
     if (!authenticated) return;
     setRefreshing(true);
-    try {
-      const next = await loadDashboardData();
-      setData(next);
+    const [dataResult, healthResult] = await Promise.allSettled([
+      loadDashboardData(),
+      loadServiceHealth()
+    ]);
+
+    if (healthResult.status === "fulfilled") {
+      setHealth(healthResult.value);
+    }
+
+    if (dataResult.status === "fulfilled") {
+      setData(dataResult.value);
       setError("");
-    } catch (err) {
+    } else {
+      const err = dataResult.reason;
       setError(err.message || "Unable to load dashboard data.");
       if (String(err.message).includes("HTTP 401")) {
         clearStoredAuth();
         setAuthenticated(false);
       }
-    } finally {
-      setRefreshing(false);
     }
+    setRefreshing(false);
   }, [authenticated]);
 
   useEffect(() => {
@@ -404,6 +444,7 @@ export default function App() {
     clearStoredAuth();
     setAuthenticated(false);
     setData({ cameras: [], incidents: [], alerts: [] });
+    setHealth(EMPTY_HEALTH);
     setPage("Overview");
     setError("");
   }
@@ -411,11 +452,11 @@ export default function App() {
   if (!authenticated) return <Login onLogin={handleLogin} />;
 
   return <div className="app-shell">
-    <Sidebar page={page} setPage={setPage} onLogout={logout} open={menuOpen} setOpen={setMenuOpen} />
+    <Sidebar page={page} setPage={setPage} onLogout={logout} open={menuOpen} setOpen={setMenuOpen} health={health} />
     <main className="main-area">
-      <Header page={page} cameraCount={data.cameras.length} refreshing={refreshing} onRefresh={refresh} onMenu={() => setMenuOpen(true)} />
+      <Header page={page} cameraCount={data.cameras.length} refreshing={refreshing} onRefresh={refresh} onMenu={() => setMenuOpen(true)} health={health} />
       {error && <div className="global-error"><AlertTriangle size={16} /> {error} <button onClick={refresh}>Retry</button></div>}
-      {page === "Overview" && <Overview data={data} navigate={setPage} />}
+      {page === "Overview" && <Overview data={data} navigate={setPage} health={health} />}
       {page === "Video analysis" && <VideoAnalysis onRefresh={refresh} />}
       {page === "Cameras" && <Cameras cameras={data.cameras} onRefresh={refresh} />}
       {page === "Incidents" && <Incidents incidents={data.incidents} cameras={data.cameras} />}
