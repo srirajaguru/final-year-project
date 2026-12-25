@@ -51,6 +51,20 @@ class IncidentFusionServiceTests(unittest.TestCase):
         self.assertIsNone(alert)
         self.assertEqual(service.alerts, [])
 
+    def test_vit_enrichment_skips_video_level_alerts_without_track_ids(self):
+        service = IncidentFusionService()
+        alerts = [{
+            "track_id": None,
+            "timestamp": 2.0,
+            "incident_type": "GENERAL_ANOMALY",
+            "evidence": ["UCF_CRIME_MIL_VIDEO_ANOMALY"],
+            "vit_features_available": True,
+            "vit_feature_dimensions": 768,
+        }]
+        service.attach_vit_features(alerts, [], feature_dimensions=768)
+        self.assertTrue(alerts[0]["vit_features_available"])
+        self.assertEqual(alerts[0]["vit_feature_dimensions"], 768)
+
     def test_vit_enrichment_is_after_fusion_and_metadata_only(self):
         service = IncidentFusionService()
         result = service.fuse_events(

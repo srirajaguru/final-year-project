@@ -155,6 +155,22 @@ Health endpoint: `http://127.0.0.1:8000/health/`. API docs: `http://127.0.0.1:80
 
 Upload a test video using `POST /process-video/` in Swagger or the React Video Analysis page. FastAPI loads `datasets/models/ucf_crime_mil.pt` automatically when that checkpoint exists, samples up to 16 full-frame ViT embeddings, scores the video as NORMAL vs ANOMALOUS, and sends an above-threshold `GENERAL_ANOMALY` candidate to Django. To use a checkpoint elsewhere, set `UCF_CRIME_MIL_CHECKPOINT` before starting FastAPI. The model remains inactive when no trained checkpoint exists.
 
+### 6. Review annotated video and incident evidence
+
+Each successful `POST /process-video/` response now includes an `artifacts` object:
+- `annotated_video_url`: annotated MP4 with YOLO detections, ByteTrack IDs, movement labels, timestamps and the current example restricted-zone polygon.
+- `evidence_images`: event frames associated with generated incident candidates.
+- `report_url`: stored JSON copy of the processing report.
+
+The FastAPI service exposes:
+- `GET /analysis-jobs/{analysis_id}/video`
+- `GET /analysis-jobs/{analysis_id}/evidence/{filename}`
+- `GET /analysis-jobs/{analysis_id}/report`
+
+Generated files are stored locally under `media/analysis/` by default. Set `ANALYSIS_OUTPUT_DIR` to use another local directory. The `media/` directory is ignored by Git. These artifact routes are intended for local development; production deployment must add user authorization, retention limits and protected media storage.
+
+The annotated video shows the current detector and rule-based outputs. It does not prove a particular crime occurred, and the general anomaly model remains inactive until a trained checkpoint exists.
+
 ### 6. Run fusion tests
 
 From the project root:

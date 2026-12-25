@@ -203,6 +203,7 @@ function VideoAnalysis({ onRefresh }) {
   const fusion = results.incident_fusion || {};
   const sync = results.backend_sync || {};
   const anomaly = results.learned_anomaly_model || {};
+  const artifacts = response?.artifacts || results.artifacts || {};
 
   async function submit(event) {
     event.preventDefault();
@@ -280,6 +281,18 @@ function VideoAnalysis({ onRefresh }) {
       </div>
       <div className="sync-box"><div><CheckCircle2 size={19} /><span><b>Django synchronization</b><small>Uploaded: {sync.uploaded ?? 0} · Duplicates: {sync.duplicates ?? 0} · Failed: {sync.failed ?? 0}</small></span></div><Pill value={sync.failed > 0 ? "failed" : "success"} /></div>
       {sync.error && <div className="error-box">{sync.error}</div>}
+      {artifacts.annotated_video_url && <section className="artifact-section">
+        <div className="artifact-heading"><div><h4>Annotated video</h4><p>Detections, tracking IDs, movement labels and the example restricted zone.</p></div><a href={artifacts.annotated_video_url} target="_blank" rel="noreferrer">Open video</a></div>
+        <video className="annotated-video" src={artifacts.annotated_video_url} controls preload="metadata" playsInline />
+      </section>}
+      {Array.isArray(artifacts.evidence_images) && artifacts.evidence_images.length > 0 && <section className="artifact-section">
+        <div className="artifact-heading"><div><h4>Incident evidence</h4><p>Video frames captured when the analysis generated candidate alerts.</p></div><span>{artifacts.evidence_images.length} image(s)</span></div>
+        <div className="evidence-grid">{artifacts.evidence_images.map((item) => <a className="evidence-card" href={item.url} target="_blank" rel="noreferrer" key={item.alert_id}>
+          <img src={item.url} alt={"Evidence for " + humanize(item.incident_type)} loading="lazy" />
+          <span><b>{humanize(item.incident_type)}</b><small>{item.alert_id} · {Number(item.timestamp || 0).toFixed(2)}s</small></span>
+        </a>)}</div>
+      </section>}
+      {artifacts.report_url && <div className="artifact-report-link"><a href={artifacts.report_url} target="_blank" rel="noreferrer">View complete JSON analysis report</a></div>}
       {Array.isArray(fusion.alerts) && fusion.alerts.length > 0 && <div className="table-scroll result-table"><table><thead><tr><th>ALERT CODE</th><th>INCIDENT TYPE</th><th>SEVERITY</th><th>VIT FEATURES</th></tr></thead><tbody>{fusion.alerts.slice(0, 8).map((alert) => <tr key={alert.alert_id}><td className="mono">{alert.alert_id}</td><td>{humanize(alert.incident_type)}</td><td><Pill value={alert.severity} /></td><td>{alert.vit_features_available ? "768-D embedding" : "Not available"}</td></tr>)}</tbody></table></div>}
       <p className="fine-print"><ShieldCheck size={14} /> ViT embeddings are features, not incident classifications. All candidates require human review.</p>
     </section>}

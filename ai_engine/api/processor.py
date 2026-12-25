@@ -1,6 +1,9 @@
+import json
 import math
 import os
+import shutil
 from collections import Counter
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -9,6 +12,7 @@ from ultralytics import YOLO
 from ai_engine.analysis.incident_fusion_service import IncidentFusionService
 from ai_engine.classification.vit_service import ViTFeatureService
 from ai_engine.classification.anomaly_runtime import VideoAnomalyRuntime
+from ai_engine.api.artifacts import create_analysis_directory
 from ai_engine.api.backend_client import upload_alerts
 
 
@@ -18,6 +22,7 @@ model = YOLO("yolo11n.pt")
 # ViT and the learned anomaly scorer are loaded lazily on the CPU.
 vit_service = None
 anomaly_runtime = VideoAnomalyRuntime()
+MAX_CANDIDATE_EVIDENCE_IMAGES = 300
 
 
 def get_vit_service():
@@ -108,12 +113,14 @@ class SpatialAnalyzer:
         self.previous_zone_status = {}
         self.events = []
 
-    def analyze(self, box, track_id, frame_width, frame_height, timestamp, frame_number):
-        zone = np.array([
+    def get_zone_polygon(self, frame_width, frame_height):
+        return np.array([
             (int(x * frame_width), int(y * frame_height))
             for x, y in self.zone_coordinates
         ], dtype=np.int32).reshape((-1, 1, 2))
 
+    def analyze(self, box, track_id, frame_width, frame_height, timestamp, frame_number):
+        zone = self.get_zone_polygon(frame_width, frame_height)
         x1, y1, x2, y2 = map(int, box)
         foot_point = ((x1 + x2) // 2, y2)
         inside = cv2.pointPolygonTest(zone, foot_point, False) >= 0
@@ -157,10 +164,14 @@ def _extract_person_crop(frame, box):
 
 
 def _select_candidate_crops(alerts, candidate_crops):
-    """Select the nearest captured event crop for each fused alert."""
+    """Select the nearest captured person crop for track-level fused alerts."""
     selected = []
     for alert in alerts:
-        track_id = int(alert["track_id"])
+        raw_track_id = alert.get("track_id")
+        if raw_track_id is None:
+            # Video-level anomaly alerts do not have a person track.
+            continue
+        track_id = int(raw_track_id)
         timestamp = float(alert["timestamp"])
         matching = [
             item for item in candidate_crops
@@ -177,6 +188,63 @@ def _select_candidate_crops(alerts, candidate_crops):
     return selected
 
 
+def _record_candidate_evidence(evidence_dir, evidence_records, frame, track_id, timestamp):
+    """Persist candidate-event frames to disk instead of retaining full frames in RAM."""
+    if len(evidence_records) >= MAX_CANDIDATE_EVIDENCE_IMAGES:
+        return
+    candidate_number = len(evidence_records) + 1
+    candidate_path = evidence_dir / f".candidate_{candidate_number:05d}.jpg"
+    saved = cv2.imwrite(
+        str(candidate_path), frame, [cv2.IMWRITE_JPEG_QUALITY, 88]
+    )
+    if saved:
+        evidence_records.append({
+            "track_id": None if track_id is None else int(track_id),
+            "timestamp": float(timestamp),
+            "path": candidate_path,
+        })
+
+
+def _finalize_evidence(alerts, evidence_records, evidence_dir, analysis_id):
+    """Attach one closest available evidence frame to each alert and clean staging files."""
+    evidence_items = []
+    used_paths = set()
+
+    for index, alert in enumerate(alerts, start=1):
+        track_id = alert.get("track_id")
+        timestamp = float(alert.get("timestamp") or 0.0)
+        expected_track_id = None if track_id is None else int(track_id)
+        matching = [
+            item for item in evidence_records
+            if item["path"].is_file()
+            and item["path"] not in used_paths
+            and item["track_id"] == expected_track_id
+        ]
+        if not matching:
+            continue
+
+        best = min(matching, key=lambda item: abs(item["timestamp"] - timestamp))
+        destination = evidence_dir / f"event_{index:03d}.jpg"
+        os.replace(best["path"], destination)
+        used_paths.add(best["path"])
+        evidence_url = f"/analysis-jobs/{analysis_id}/evidence/{destination.name}"
+        alert["evidence_image_url"] = evidence_url
+        alert["evidence_timestamp"] = round(float(best["timestamp"]), 3)
+        evidence_items.append({
+            "alert_id": alert["alert_id"],
+            "incident_type": alert["incident_type"],
+            "timestamp": alert.get("timestamp"),
+            "url": evidence_url,
+        })
+
+    for item in evidence_records:
+        path = item["path"]
+        if path.exists():
+            path.unlink()
+
+    return evidence_items
+
+
 def process_video(video_path):
     frame_count = 0
     detection_counts = Counter()
@@ -187,8 +255,12 @@ def process_video(video_path):
     spatial_analyzer = SpatialAnalyzer()
     fusion_service = IncidentFusionService()
 
-    # Retain only crops from candidate events, not all video frames.
     candidate_crops = []
+    candidate_evidence = []
+    sampled_video_frames = []
+    sampled_video_frame_indices = []
+    video_writer = None
+    analysis_dir = None
 
     cap = cv2.VideoCapture(str(video_path))
     if not cap.isOpened():
@@ -199,7 +271,7 @@ def process_video(video_path):
     total_frame_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
     cap.release()
 
-    if fps <= 0:
+    if not math.isfinite(fps) or fps <= 0:
         fps = 25.0
     diagonal = math.hypot(width, height)
     if diagonal <= 0:
@@ -223,161 +295,255 @@ def process_video(video_path):
 
     anomaly_model_initial_status = anomaly_runtime.get_status()
     anomaly_model_available = anomaly_model_initial_status.get("available", False)
-    sampled_video_frames = []
-    sampled_video_frame_indices = []
 
-    # Stage 1: YOLOv11 detection + Stage 2: ByteTrack tracking.
-    results = model.track(
-        source=str(video_path),
-        stream=True,
-        persist=True,
-        tracker="bytetrack.yaml",
-        device="cpu",
-        conf=0.35,
-        imgsz=640,
-        verbose=False,
-    )
+    analysis_id, analysis_dir = create_analysis_directory()
+    evidence_dir = analysis_dir / "evidence"
+    evidence_dir.mkdir(parents=True, exist_ok=True)
+    annotated_video_path = analysis_dir / "annotated_video.mp4"
 
-    for result in results:
-        frame_count += 1
-        timestamp = frame_count / fps
-        frame = result.orig_img
+    try:
+        # Stage 1: YOLOv11 detection + Stage 2: ByteTrack tracking.
+        results = model.track(
+            source=str(video_path),
+            stream=True,
+            persist=True,
+            tracker="bytetrack.yaml",
+            device="cpu",
+            conf=0.35,
+            imgsz=640,
+            verbose=False,
+        )
 
-        # Uniform full-frame samples feed the video-level anomaly model.
-        # Sampling is independent of person detections, so scene anomalies are retained.
-        zero_based_frame_index = frame_count - 1
-        if (
-            anomaly_model_available
-            and frame is not None
-            and zero_based_frame_index in anomaly_sample_indices
-            and len(sampled_video_frames) < max_anomaly_frames
-        ):
-            sampled_video_frames.append(frame.copy())
-            sampled_video_frame_indices.append(zero_based_frame_index)
-
-        if result.boxes is None:
-            continue
-
-        boxes = result.boxes
-        xyxy = boxes.xyxy.cpu().numpy()
-        classes = boxes.cls.cpu().numpy()
-
-        for class_id in classes:
-            class_name = result.names[int(class_id)]
-            detection_counts[class_name] += 1
-            if class_name == "person":
-                person_detections += 1
-
-        if boxes.id is None:
-            continue
-
-        track_ids = boxes.id.int().cpu().tolist()
-        unique_track_ids.update(track_ids)
-        frame_height, frame_width = frame.shape[:2]
-
-        for box, class_id, track_id in zip(xyxy, classes, track_ids):
-            if int(class_id) != 0:
+        for result in results:
+            frame_count += 1
+            timestamp = frame_count / fps
+            frame = result.orig_img
+            if frame is None:
                 continue
 
-            # Stage 3: temporal analysis.
-            temporal_result = temporal_analyzer.analyze(
-                box, track_id, timestamp, diagonal
+            zero_based_frame_index = frame_count - 1
+            if (
+                anomaly_model_available
+                and zero_based_frame_index in anomaly_sample_indices
+                and len(sampled_video_frames) < max_anomaly_frames
+            ):
+                sampled_video_frames.append(frame.copy())
+                sampled_video_frame_indices.append(zero_based_frame_index)
+
+            annotated_frame = result.plot()
+            frame_height, frame_width = frame.shape[:2]
+            zone_polygon = spatial_analyzer.get_zone_polygon(frame_width, frame_height)
+            cv2.polylines(
+                annotated_frame, [zone_polygon], isClosed=True,
+                color=(0, 190, 255), thickness=2,
             )
 
-            # Stage 4: spatial analysis.
-            spatial_result = spatial_analyzer.analyze(
-                box, track_id, frame_width, frame_height, timestamp, frame_count
-            )
+            boxes = result.boxes
+            movement_labels = []
 
-            # Save one cropped candidate image when either analysis raises a signal.
-            if temporal_result["sudden_event"] or spatial_result["entry_event"]:
-                crop = _extract_person_crop(frame, box)
-                if crop is not None:
-                    candidate_crops.append({
-                        "track_id": int(track_id),
-                        "timestamp": float(timestamp),
-                        "crop": crop,
-                    })
+            if boxes is not None:
+                xyxy = boxes.xyxy.cpu().numpy()
+                classes = boxes.cls.cpu().numpy()
 
-    # Stage 5: fuse temporal + spatial signals; no ViT input at this stage.
-    fusion_results = fusion_service.fuse_events(
-        spatial_events=spatial_analyzer.events,
-        sudden_movement_events=temporal_analyzer.sudden_movement_history,
-    )
+                for class_id in classes:
+                    class_name = result.names[int(class_id)]
+                    detection_counts[class_name] += 1
+                    if class_name == "person":
+                        person_detections += 1
 
-    # Stage 6: ViT embedding extraction only for fused candidate crops.
-    selected_crops = _select_candidate_crops(
-        fusion_results["alerts"], candidate_crops
-    )
-    feature_track_ids = set()
-    vit_feature_count = 0
+                if boxes.id is not None:
+                    track_ids = boxes.id.int().cpu().tolist()
+                    unique_track_ids.update(track_ids)
 
-    if selected_crops:
-        embeddings, extracted_ids = get_vit_service().extract_crop_features(
-            selected_crops
-        )
-        vit_feature_count = len(embeddings)
-        feature_track_ids.update(extracted_ids)
+                    for box, class_id, track_id in zip(xyxy, classes, track_ids):
+                        if int(class_id) != 0:
+                            continue
 
-    fusion_service.attach_vit_features(
-        fusion_results["alerts"], feature_track_ids, feature_dimensions=768
-    )
+                        # Stage 3: temporal analysis.
+                        temporal_result = temporal_analyzer.analyze(
+                            box, track_id, timestamp, diagonal
+                        )
 
-    # Stage 7: score the whole video with the trained MIL head when a checkpoint exists.
-    anomaly_model_result = anomaly_model_initial_status
-    if anomaly_model_available and sampled_video_frames:
-        try:
-            full_frame_embeddings = get_vit_service().extract_frame_features(
-                sampled_video_frames, batch_size=4
-            )
-            anomaly_model_result = anomaly_runtime.score(
-                np.asarray(full_frame_embeddings, dtype=np.float32)
-            )
+                        # Stage 4: spatial analysis.
+                        spatial_result = spatial_analyzer.analyze(
+                            box, track_id, frame_width, frame_height,
+                            timestamp, frame_count
+                        )
+                        movement_labels.append((
+                            int(box[0]), max(18, int(box[1]) - 8),
+                            temporal_result["movement"],
+                            temporal_result["normalized_speed"],
+                            spatial_result["inside_restricted_area"],
+                        ))
 
-            if anomaly_model_result["is_anomalous"]:
-                best_index = anomaly_model_result["best_segment_index"]
-                best_frame_index = sampled_video_frame_indices[best_index]
-                anomaly_timestamp = best_frame_index / fps
-                fusion_service.add_video_anomaly_candidate(
-                    anomaly_model_result,
-                    timestamp=anomaly_timestamp,
+                        if temporal_result["sudden_event"] or spatial_result["entry_event"]:
+                            crop = _extract_person_crop(frame, box)
+                            if crop is not None:
+                                candidate_crops.append({
+                                    "track_id": int(track_id),
+                                    "timestamp": float(timestamp),
+                                    "crop": crop,
+                                })
+                            _record_candidate_evidence(
+                                evidence_dir, candidate_evidence, frame,
+                                track_id, timestamp,
+                            )
+
+            for x, y, movement, speed, inside_zone in movement_labels:
+                label = f"ID movement: {movement} | v={speed:.3f}"
+                cv2.putText(
+                    annotated_frame, label, (max(4, x), y),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.42, (255, 255, 255), 2,
+                    cv2.LINE_AA,
                 )
-        except Exception as exc:
-            # Preserve the existing detector/fusion pipeline if the optional
-            # trained checkpoint cannot be loaded or scored.
+                cv2.putText(
+                    annotated_frame, label, (max(4, x), y),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.42,
+                    (0, 80, 30) if inside_zone else (90, 90, 90), 1,
+                    cv2.LINE_AA,
+                )
+
+            banner = f"SMART CCTV | Frame {frame_count} | {timestamp:.2f}s"
+            cv2.putText(
+                annotated_frame, banner, (12, 25),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.62, (20, 20, 20), 3,
+                cv2.LINE_AA,
+            )
+            cv2.putText(
+                annotated_frame, banner, (12, 25),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.62, (255, 255, 255), 1,
+                cv2.LINE_AA,
+            )
+
+            if video_writer is None:
+                output_height, output_width = annotated_frame.shape[:2]
+                fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+                video_writer = cv2.VideoWriter(
+                    str(annotated_video_path), fourcc, fps,
+                    (output_width, output_height),
+                )
+                if not video_writer.isOpened():
+                    video_writer.release()
+                    video_writer = None
+                    raise RuntimeError(
+                        "OpenCV could not create the annotated MP4. "
+                        "Check that the installed OpenCV build supports the mp4v codec."
+                    )
+
+            video_writer.write(annotated_frame)
+
+        if video_writer is not None:
+            video_writer.release()
+            video_writer = None
+
+        if frame_count == 0 or not annotated_video_path.is_file():
+            raise RuntimeError("The video decoder did not produce any frames.")
+
+        # Stage 5: fuse temporal + spatial signals; no ViT input at this stage.
+        fusion_results = fusion_service.fuse_events(
+            spatial_events=spatial_analyzer.events,
+            sudden_movement_events=temporal_analyzer.sudden_movement_history,
+        )
+
+        # Stage 6: ViT embedding extraction only for fused track-level candidate crops.
+        selected_crops = _select_candidate_crops(
+            fusion_results["alerts"], candidate_crops
+        )
+        feature_track_ids = set()
+        vit_feature_count = 0
+
+        if selected_crops:
+            embeddings, extracted_ids = get_vit_service().extract_crop_features(
+                selected_crops
+            )
+            vit_feature_count = len(embeddings)
+            feature_track_ids.update(extracted_ids)
+
+        fusion_service.attach_vit_features(
+            fusion_results["alerts"], feature_track_ids, feature_dimensions=768
+        )
+
+        # Stage 7: score the whole video when a trained MIL checkpoint exists.
+        anomaly_model_result = anomaly_model_initial_status
+        if anomaly_model_available and sampled_video_frames:
+            try:
+                full_frame_embeddings = get_vit_service().extract_frame_features(
+                    sampled_video_frames, batch_size=4
+                )
+                anomaly_model_result = anomaly_runtime.score(
+                    np.asarray(full_frame_embeddings, dtype=np.float32)
+                )
+
+                if anomaly_model_result["is_anomalous"]:
+                    best_index = anomaly_model_result["best_segment_index"]
+                    if 0 <= best_index < len(sampled_video_frames):
+                        best_frame = sampled_video_frames[best_index]
+                        anomaly_timestamp = sampled_video_frame_indices[best_index] / fps
+                        _record_candidate_evidence(
+                            evidence_dir, candidate_evidence, best_frame,
+                            None, anomaly_timestamp,
+                        )
+                        fusion_service.add_video_anomaly_candidate(
+                            anomaly_model_result,
+                            timestamp=anomaly_timestamp,
+                        )
+            except Exception as exc:
+                anomaly_model_result = {
+                    "available": True,
+                    "loaded": False,
+                    "status": "inference_error",
+                    "model": "UCF-Crime ViT + MIL video anomaly scorer",
+                    "message": f"{type(exc).__name__}: {exc}",
+                }
+        elif anomaly_model_result.get("available"):
             anomaly_model_result = {
-                "available": True,
-                "loaded": False,
-                "status": "inference_error",
-                "model": "UCF-Crime ViT + MIL video anomaly scorer",
-                "message": f"{type(exc).__name__}: {exc}",
+                **anomaly_model_result,
+                "status": "no_sampled_frames",
+                "message": "The source video did not yield frames for anomaly scoring.",
             }
-    elif anomaly_model_result.get("available"):
-        anomaly_model_result = {
-            **anomaly_model_result,
-            "status": "no_sampled_frames",
-            "message": "The source video did not yield frames for anomaly scoring.",
+
+        fusion_results["total_alerts"] = len(fusion_results["alerts"])
+        evidence_items = _finalize_evidence(
+            fusion_results["alerts"], candidate_evidence, evidence_dir, analysis_id
+        )
+
+        # Stage 8: final enriched candidate alerts are sent to Django.
+        backend_sync = upload_alerts(fusion_results["alerts"])
+
+        artifacts = {
+            "analysis_id": analysis_id,
+            "annotated_video_url": f"/analysis-jobs/{analysis_id}/video",
+            "report_url": f"/analysis-jobs/{analysis_id}/report",
+            "evidence_images": evidence_items,
         }
 
-    fusion_results["total_alerts"] = len(fusion_results["alerts"])
+        output = {
+            "analysis_id": analysis_id,
+            "frames_processed": frame_count,
+            "annotated_video_frames": frame_count,
+            "total_detections": int(sum(detection_counts.values())),
+            "person_detections": person_detections,
+            "unique_tracked_objects": len(unique_track_ids),
+            "tracking_ids": sorted(unique_track_ids),
+            "detection_counts": dict(detection_counts),
+            "vit_feature_samples": vit_feature_count,
+            "vit_unique_tracked_persons": len(feature_track_ids),
+            "vit_feature_dimensions": 768,
+            "learned_anomaly_model": anomaly_model_result,
+            "learned_anomaly_sampled_frames": len(sampled_video_frames),
+            "incident_fusion": fusion_results,
+            "temporal_analysis": temporal_analyzer.get_summary(),
+            "spatial_analysis": spatial_analyzer.get_summary(),
+            "backend_sync": backend_sync,
+            "artifacts": artifacts,
+        }
 
-    # Stage 8: final enriched candidate alerts are sent to Django.
-    backend_sync = upload_alerts(fusion_results["alerts"])
+        report_path = analysis_dir / "report.json"
+        report_path.write_text(json.dumps(output, indent=2), encoding="utf-8")
+        return output
 
-    return {
-        "frames_processed": frame_count,
-        "total_detections": int(sum(detection_counts.values())),
-        "person_detections": person_detections,
-        "unique_tracked_objects": len(unique_track_ids),
-        "tracking_ids": sorted(unique_track_ids),
-        "detection_counts": dict(detection_counts),
-        "vit_feature_samples": vit_feature_count,
-        "vit_unique_tracked_persons": len(feature_track_ids),
-        "vit_feature_dimensions": 768,
-        "learned_anomaly_model": anomaly_model_result,
-        "learned_anomaly_sampled_frames": len(sampled_video_frames),
-        "incident_fusion": fusion_results,
-        "temporal_analysis": temporal_analyzer.get_summary(),
-        "spatial_analysis": spatial_analyzer.get_summary(),
-        "backend_sync": backend_sync,
-    }
+    except Exception:
+        if video_writer is not None:
+            video_writer.release()
+        shutil.rmtree(analysis_dir, ignore_errors=True)
+        raise

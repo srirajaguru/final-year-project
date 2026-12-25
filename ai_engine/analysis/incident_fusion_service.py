@@ -103,7 +103,11 @@ class IncidentFusionService:
         """Attach embedding availability only; never infer a class from embeddings."""
         available = {int(track_id) for track_id in feature_track_ids}
         for alert in alerts:
-            has_features = int(alert["track_id"]) in available
+            raw_track_id = alert.get("track_id")
+            if raw_track_id is None:
+                # Video-level alerts already describe full-frame ViT features.
+                continue
+            has_features = int(raw_track_id) in available
             alert["vit_features_available"] = has_features
             alert["vit_feature_dimensions"] = feature_dimensions if has_features else None
             if has_features and "VIT_FEATURES_AVAILABLE" not in alert["evidence"]:
