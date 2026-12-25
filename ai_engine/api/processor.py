@@ -1,4 +1,5 @@
 import math
+import os
 from collections import Counter
 
 import cv2
@@ -7,14 +8,16 @@ from ultralytics import YOLO
 
 from ai_engine.analysis.incident_fusion_service import IncidentFusionService
 from ai_engine.classification.vit_service import ViTFeatureService
+from ai_engine.classification.anomaly_runtime import VideoAnomalyRuntime
 from ai_engine.api.backend_client import upload_alerts
 
 
 print("Loading YOLOv11...")
 model = YOLO("yolo11n.pt")
 
-# ViT is loaded only after temporal/spatial analysis and incident fusion.
+# ViT and the learned anomaly scorer are loaded lazily on the CPU.
 vit_service = None
+anomaly_runtime = VideoAnomalyRuntime()
 
 
 def get_vit_service():
@@ -23,6 +26,11 @@ def get_vit_service():
         print("Loading Vision Transformer for fused candidates...")
         vit_service = ViTFeatureService()
     return vit_service
+
+
+def get_anomaly_model_status():
+    """Return checkpoint availability without loading PyTorch weights."""
+    return anomaly_runtime.get_status()
 
 
 class TemporalAnalyzer:
@@ -188,6 +196,7 @@ def process_video(video_path):
     fps = cap.get(cv2.CAP_PROP_FPS)
     width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
     height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    total_frame_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
     cap.release()
 
     if fps <= 0:
@@ -195,6 +204,21 @@ def process_video(video_path):
     diagonal = math.hypot(width, height)
     if diagonal <= 0:
         raise RuntimeError("Invalid video dimensions.")
+
+    max_anomaly_frames = max(1, int(os.getenv("ANOMALY_MAX_SAMPLE_FRAMES", "16")))
+    if total_frame_count > 0:
+        anomaly_sample_indices = set(
+            np.linspace(
+                0, total_frame_count - 1,
+                num=min(max_anomaly_frames, total_frame_count),
+                dtype=np.int64,
+            ).tolist()
+        )
+    else:
+        anomaly_sample_indices = set()
+
+    sampled_video_frames = []
+    sampled_video_frame_indices = []
 
     # Stage 1: YOLOv11 detection + Stage 2: ByteTrack tracking.
     results = model.track(
@@ -211,6 +235,18 @@ def process_video(video_path):
     for result in results:
         frame_count += 1
         timestamp = frame_count / fps
+        frame = result.orig_img
+
+        # Uniform full-frame samples feed the video-level anomaly model.
+        # Sampling is independent of person detections, so scene anomalies are retained.
+        zero_based_frame_index = frame_count - 1
+        if (
+            frame is not None
+            and zero_based_frame_index in anomaly_sample_indices
+            and len(sampled_video_frames) < max_anomaly_frames
+        ):
+            sampled_video_frames.append(frame.copy())
+            sampled_video_frame_indices.append(zero_based_frame_index)
 
         if result.boxes is None:
             continue
@@ -230,7 +266,6 @@ def process_video(video_path):
 
         track_ids = boxes.id.int().cpu().tolist()
         unique_track_ids.update(track_ids)
-        frame = result.orig_img
         frame_height, frame_width = frame.shape[:2]
 
         for box, class_id, track_id in zip(xyxy, classes, track_ids):
@@ -281,7 +316,45 @@ def process_video(video_path):
         fusion_results["alerts"], feature_track_ids, feature_dimensions=768
     )
 
-    # Stage 7: final enriched candidate alerts are sent to Django.
+    # Stage 7: score the whole video with the trained MIL head when a checkpoint exists.
+    anomaly_model_result = anomaly_runtime.get_status()
+    if anomaly_model_result.get("available") and sampled_video_frames:
+        try:
+            full_frame_embeddings = get_vit_service().extract_frame_features(
+                sampled_video_frames, batch_size=4
+            )
+            anomaly_model_result = anomaly_runtime.score(
+                np.asarray(full_frame_embeddings, dtype=np.float32)
+            )
+
+            if anomaly_model_result["is_anomalous"]:
+                best_index = anomaly_model_result["best_segment_index"]
+                best_frame_index = sampled_video_frame_indices[best_index]
+                anomaly_timestamp = best_frame_index / fps
+                fusion_service.add_video_anomaly_candidate(
+                    anomaly_model_result,
+                    timestamp=anomaly_timestamp,
+                )
+        except Exception as exc:
+            # Preserve the existing detector/fusion pipeline if the optional
+            # trained checkpoint cannot be loaded or scored.
+            anomaly_model_result = {
+                "available": True,
+                "loaded": False,
+                "status": "inference_error",
+                "model": "UCF-Crime ViT + MIL video anomaly scorer",
+                "message": f"{type(exc).__name__}: {exc}",
+            }
+    elif anomaly_model_result.get("available"):
+        anomaly_model_result = {
+            **anomaly_model_result,
+            "status": "no_sampled_frames",
+            "message": "The source video did not yield frames for anomaly scoring.",
+        }
+
+    fusion_results["total_alerts"] = len(fusion_results["alerts"])
+
+    # Stage 8: final enriched candidate alerts are sent to Django.
     backend_sync = upload_alerts(fusion_results["alerts"])
 
     return {
@@ -294,6 +367,8 @@ def process_video(video_path):
         "vit_feature_samples": vit_feature_count,
         "vit_unique_tracked_persons": len(feature_track_ids),
         "vit_feature_dimensions": 768,
+        "learned_anomaly_model": anomaly_model_result,
+        "learned_anomaly_sampled_frames": len(sampled_video_frames),
         "incident_fusion": fusion_results,
         "temporal_analysis": temporal_analyzer.get_summary(),
         "spatial_analysis": spatial_analyzer.get_summary(),
