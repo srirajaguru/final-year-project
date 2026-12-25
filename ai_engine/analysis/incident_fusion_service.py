@@ -57,8 +57,8 @@ class IncidentFusionService:
             self._new_alert(
                 track_id=movement["track_id"],
                 timestamp=movement["timestamp"],
-                incident_type="POSSIBLE_FALL_CANDIDATE",
-                evidence=["SUDDEN_MOVEMENT", "POSSIBLE_FALL_CANDIDATE"],
+                incident_type="SUDDEN_MOVEMENT_ANOMALY",
+                evidence=["SUDDEN_MOVEMENT"],
             )
 
         return {
