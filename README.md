@@ -54,7 +54,10 @@ A fall-specific dataset is an optional supplementary benchmark only. GMDCSA24 ma
 
 - `ai_engine/`: detection, tracking, analysis, ViT feature extraction, FastAPI service.
 - `backend/`: Django project and surveillance API.
-- `tests/`: fusion tests.
+- `frontend/`: React dashboard.
+- `datasets/README.md`: general surveillance dataset selection and evaluation protocol.
+- `tools/build_ucf_crime_manifest.py`: local UCF-Crime manifest builder.
+- `tests/`: fusion and dataset-manifest tests.
 - `requirements.txt`: Python dependencies.
 - `.env.example`: environment variable template. Never commit your actual `.env`.
 
