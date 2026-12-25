@@ -1,0 +1,93 @@
+<#
+Downloads and verifies the GMDCSA24 fall-detection dataset (version 1.1.0).
+Dataset files are stored under datasets/ and are intentionally not committed to Git.
+#>
+[CmdletBinding()]
+param(
+    [switch]$Force
+)
+
+$ErrorActionPreference = "Stop"
+
+$ProjectRoot = Split-Path -Parent $PSScriptRoot
+$DownloadDir = Join-Path $ProjectRoot "datasets\downloads"
+$ExtractDir = Join-Path $ProjectRoot "datasets\raw\GMDCSA24"
+$ArchivePath = Join-Path $DownloadDir "GMDCSA24_v1.1.0.zip"
+
+$DownloadUrl = "https://zenodo.org/records/11216408/files/ekramalam/GMDCSA24-A-Dataset-for-Human-Fall-Detection-in-Videos-1.1.0.zip?download=1"
+$ExpectedMd5 = "00f8a69af65102b026da671b6eecd7a9"
+$ExpectedVideoCount = 150
+
+New-Item -ItemType Directory -Force -Path $DownloadDir | Out-Null
+
+if ($Force -and (Test-Path $ArchivePath)) {
+    Remove-Item -LiteralPath $ArchivePath -Force
+}
+
+$downloadNeeded = $true
+if (Test-Path $ArchivePath) {
+    $existingHash = (Get-FileHash -LiteralPath $ArchivePath -Algorithm MD5).Hash.ToLowerInvariant()
+    if ($existingHash -eq $ExpectedMd5) {
+        Write-Host "Verified existing archive: $ArchivePath"
+        $downloadNeeded = $false
+    }
+    elseif (-not $Force) {
+        throw "Existing archive MD5 does not match the published checksum. Run again with -Force to download a fresh copy."
+    }
+}
+
+if ($downloadNeeded) {
+    Write-Host "Downloading GMDCSA24 v1.1.0 (approximately 985 MB)..."
+    & curl.exe --fail --location --retry 3 --retry-delay 5 --output $ArchivePath $DownloadUrl
+    if ($LASTEXITCODE -ne 0) {
+        throw "Dataset download failed. Check your internet connection and retry."
+    }
+
+    $downloadedHash = (Get-FileHash -LiteralPath $ArchivePath -Algorithm MD5).Hash.ToLowerInvariant()
+    if ($downloadedHash -ne $ExpectedMd5) {
+        Remove-Item -LiteralPath $ArchivePath -Force
+        throw "Dataset checksum mismatch. The incomplete or altered archive was removed."
+    }
+    Write-Host "MD5 checksum verified."
+}
+
+if ($Force -and (Test-Path $ExtractDir)) {
+    Remove-Item -LiteralPath $ExtractDir -Recurse -Force
+}
+
+$existingVideos = @()
+if (Test-Path $ExtractDir) {
+    $existingVideos = @(Get-ChildItem -LiteralPath $ExtractDir -Filter "*.mp4" -File -Recurse)
+}
+
+if ($existingVideos.Count -ne $ExpectedVideoCount) {
+    if (Test-Path $ExtractDir) {
+        if (-not $Force) {
+            throw "The extraction folder exists but does not contain exactly $ExpectedVideoCount videos. Run with -Force to re-extract it."
+        }
+        Remove-Item -LiteralPath $ExtractDir -Recurse -Force
+    }
+
+    New-Item -ItemType Directory -Force -Path $ExtractDir | Out-Null
+    Write-Host "Extracting dataset..."
+    Expand-Archive -LiteralPath $ArchivePath -DestinationPath $ExtractDir -Force
+}
+
+$videoFiles = @(Get-ChildItem -LiteralPath $ExtractDir -Filter "*.mp4" -File -Recurse)
+$csvFiles = @(Get-ChildItem -LiteralPath $ExtractDir -Filter "*.csv" -File -Recurse)
+$actorFolders = @(Get-ChildItem -LiteralPath $ExtractDir -Directory -Recurse | Where-Object { $_.Name -match "^Actor [1-4]$" })
+
+if ($videoFiles.Count -ne $ExpectedVideoCount) {
+    throw "Expected $ExpectedVideoCount MP4 files after extraction, found $($videoFiles.Count). Inspect the archive before continuing."
+}
+if ($csvFiles.Count -lt 8) {
+    throw "Expected the actor ADL/Fall CSV descriptions. Found only $($csvFiles.Count) CSV files."
+}
+
+Write-Host ""
+Write-Host "GMDCSA24 dataset is ready."
+Write-Host "Videos : $($videoFiles.Count)"
+Write-Host "CSV files: $($csvFiles.Count)"
+Write-Host "Extracted to: $ExtractDir"
+Write-Host "Actor folders found: $($actorFolders.Count)"
+Write-Host "Do not commit datasets/ to Git."
