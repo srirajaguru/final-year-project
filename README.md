@@ -42,7 +42,7 @@ Temporal Analysis -------- Spatial Analysis
        React Dashboard + Human-reviewed Alert
 ```
 
-**Current implementation status:** the prototype implements YOLOv11 detection, ByteTrack, basic person-track movement analysis, one example restricted-zone polygon, temporal/spatial incident fusion, selective person-crop ViT feature extraction, and Django alert ingestion. The ViT currently extracts 768-dimensional embeddings only; it is not an event classifier. The current rules do not yet recognize every UCF-Crime event class. A trained general anomaly/event-scoring head, wider object/activity handling, per-camera zone calibration, and held-out dataset evaluation are still required before claiming broad incident recognition.
+**Current implementation status:** the prototype implements YOLOv11 detection, ByteTrack, basic person-track movement analysis, one example restricted-zone polygon, temporal/spatial incident fusion, selective person-crop ViT feature extraction, and Django alert ingestion. The ViT currently extracts 768-dimensional embeddings only; it is not an event classifier. The current rules do not yet recognize every UCF-Crime event class. A CPU-friendly UCF-Crime ViT+MIL video-level anomaly scorer is now wired into FastAPI and the React processing report. It becomes active only after a locally trained checkpoint is created; wider object/activity handling, per-camera zone calibration, and held-out dataset evaluation are still required before claiming broad incident recognition.
 
 The primary benchmark is **UCF-Crime** for general anomaly detection and event recognition. ShanghaiTech Campus and CUHK Avenue provide complementary multi-scene and spatial-localization evaluation. See `datasets/README.md` for dataset choices, local organization and manifest preparation.
 
@@ -60,7 +60,8 @@ A fall-specific dataset is an optional supplementary benchmark only. GMDCSA24 ma
 - `tools/extract_ucf_crime_features.py`: CPU frozen-ViT feature-cache builder.
 - `tools/train_ucf_crime_mil.py`: weakly supervised normal-vs-anomalous MIL baseline trainer.
 - `tools/evaluate_ucf_crime_mil.py`: official UCF-Crime test-split evaluator.
-- `tests/`: fusion and dataset-manifest tests.
+- `ai_engine/classification/anomaly_runtime.py`: lazily loads the trained video-level MIL checkpoint for FastAPI inference.
+- `tests/`: fusion, anomaly-runtime and dataset-manifest tests.
 - `requirements.txt`: Python dependencies.
 - `.env.example`: environment variable template. Never commit your actual `.env`.
 
@@ -152,7 +153,7 @@ uvicorn ai_engine.api.main:app --host 127.0.0.1 --port 8000
 
 Health endpoint: `http://127.0.0.1:8000/health/`. API docs: `http://127.0.0.1:8000/docs`.
 
-Upload a test video using `POST /process-video/` in Swagger. FastAPI sends final, ViT-enriched incident candidates to Django on port 8001.
+Upload a test video using `POST /process-video/` in Swagger or the React Video Analysis page. FastAPI loads `datasets/models/ucf_crime_mil.pt` automatically when that checkpoint exists, samples up to 16 full-frame ViT embeddings, scores the video as NORMAL vs ANOMALOUS, and sends an above-threshold `GENERAL_ANOMALY` candidate to Django. To use a checkpoint elsewhere, set `UCF_CRIME_MIL_CHECKPOINT` before starting FastAPI. The model remains inactive when no trained checkpoint exists.
 
 ### 6. Run fusion tests
 
@@ -183,4 +184,4 @@ Dashboard-facing endpoints require Django authentication. React login/OTP is not
 
 ## Current development scope
 
-The repository includes the AI processing pipeline, Django ingestion backend, and React dashboard. The next model milestone is a general anomaly/event-scoring head trained with UCF-Crime features and evaluated on official temporal annotations, then cross-checked against ShanghaiTech and Avenue. Live-camera integration, broader object/activity signals, model-based event classification, notification delivery, SMTP email OTP, and production hardening remain staged future work.
+The repository includes the AI processing pipeline, Django ingestion backend, React dashboard, UCF-Crime feature extraction/training/evaluation scripts, and a live FastAPI inference adapter for the trained video-level MIL anomaly scorer. The next model milestone is to download UCF-Crime, train the checkpoint, measure official test performance, and cross-check against ShanghaiTech and Avenue. Live-camera integration, broader object/activity signals, model-based event classification, notification delivery, SMTP email OTP, and production hardening remain staged future work.
