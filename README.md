@@ -57,6 +57,9 @@ A fall-specific dataset is an optional supplementary benchmark only. GMDCSA24 ma
 - `frontend/`: React dashboard.
 - `datasets/README.md`: general surveillance dataset selection and evaluation protocol.
 - `tools/build_ucf_crime_manifest.py`: local UCF-Crime manifest builder.
+- `tools/extract_ucf_crime_features.py`: CPU frozen-ViT feature-cache builder.
+- `tools/train_ucf_crime_mil.py`: weakly supervised normal-vs-anomalous MIL baseline trainer.
+- `tools/evaluate_ucf_crime_mil.py`: official UCF-Crime test-split evaluator.
 - `tests/`: fusion and dataset-manifest tests.
 - `requirements.txt`: Python dependencies.
 - `.env.example`: environment variable template. Never commit your actual `.env`.
