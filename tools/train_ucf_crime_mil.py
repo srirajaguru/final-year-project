@@ -7,6 +7,7 @@ not predict one of the 13 event subcategories; event classification is a later h
 from __future__ import annotations
 
 import argparse
+import copy
 import csv
 import json
 import math
@@ -180,9 +181,6 @@ def train(
     best_payload = None
     history = []
 
-    train_features = features[train_idx]
-    train_lengths = lengths[train_idx]
-
     for epoch in range(1, epochs + 1):
         model.train()
         epoch_losses = []
@@ -238,7 +236,7 @@ def train(
         if metrics["validation_best_f1"] > best_f1:
             best_f1 = metrics["validation_best_f1"]
             best_payload = {
-                "model_state_dict": model.state_dict(),
+                "model_state_dict": copy.deepcopy(model.state_dict()),
                 "feature_dim": 768,
                 "hidden_dim": 256,
                 "dropout": 0.2,
