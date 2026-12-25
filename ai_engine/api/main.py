@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 import os
 
-from ai_engine.api.processor import process_video
+from ai_engine.api.processor import get_anomaly_model_status, process_video
 
 app = FastAPI(
     title="Smart CCTV AI Service",
@@ -30,7 +30,8 @@ def health_check():
     return {
         "status": "healthy",
         "service": "AI Engine",
-        "models": ["YOLOv11", "ByteTrack"],
+        "models": ["YOLOv11", "ByteTrack", "Vision Transformer"],
+        "general_anomaly_model": get_anomaly_model_status(),
         "timestamp": datetime.now(timezone.utc).isoformat()
     }
 
