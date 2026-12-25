@@ -151,7 +151,15 @@ def build_manifest(root: Path, output: Path) -> dict:
 
         name = video.name.lower()
         annotation = annotations.get(name, {})
-        split = split_by_name.get(name, "unassigned")
+        split = split_by_name.get(name)
+        if split is None:
+            parent_tokens = [compact(part) for part in video.relative_to(root).parts[:-1]]
+            if any(token.startswith("trainingnormal") for token in parent_tokens):
+                split = "train"
+            elif any(token.startswith("testingnormal") for token in parent_tokens):
+                split = "test"
+            else:
+                split = "unassigned"
         if split == "conflict":
             split = "review_conflict"
 
