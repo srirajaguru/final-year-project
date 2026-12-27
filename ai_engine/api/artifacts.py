@@ -32,13 +32,16 @@ def resolve_analysis_artifact(
     filename: str,
     root: Path | None = None,
 ) -> Path:
-    """Resolve only known artifact filenames under a generated analysis ID."""
+    """Resolve a known artifact filename under its generated analysis directory."""
     if not _ANALYSIS_ID_PATTERN.fullmatch(str(analysis_id)):
         raise ValueError("Invalid analysis ID.")
 
-    allowed = filename in {"annotated_video.mp4", "report.json"}
-    allowed = allowed or bool(_EVIDENCE_NAME_PATTERN.fullmatch(str(filename)))
-    if not allowed:
+    if filename in {"annotated_video.mp4", "report.json"}:
+        relative_path = Path(filename)
+    elif _EVIDENCE_NAME_PATTERN.fullmatch(str(filename)):
+        # Evidence JPEGs are stored in an evidence/ child directory.
+        relative_path = Path("evidence") / filename
+    else:
         raise ValueError("Invalid artifact filename.")
 
     base = (root or get_analysis_output_root()).resolve()
@@ -48,7 +51,7 @@ def resolve_analysis_artifact(
     except ValueError as exc:
         raise ValueError("Invalid analysis directory.") from exc
 
-    artifact_path = (analysis_directory / filename).resolve()
+    artifact_path = (analysis_directory / relative_path).resolve()
     try:
         artifact_path.relative_to(analysis_directory)
     except ValueError as exc:
