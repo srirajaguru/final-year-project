@@ -94,7 +94,7 @@ else:
         "ENGINE": "django.db.backends.postgresql",
         "NAME": os.getenv("DB_NAME", "smart_cctv_db"),
         "USER": os.getenv("DB_USER", "postgres"),
-        "PASSWORD": os.getenv("DB_PASSWORD", "Mass@guru1"),
+        "PASSWORD": os.getenv("DB_PASSWORD", ""),
         "HOST": os.getenv("DB_HOST", "127.0.0.1"),
         "PORT": os.getenv("DB_PORT", "5432"),
         "CONN_MAX_AGE": 60,
@@ -135,3 +135,17 @@ REST_FRAMEWORK = {
         "rest_framework.permissions.IsAuthenticated",
     ],
 }
+
+
+# Django is the only API origin used by the React frontend.
+# FastAPI remains an internal AI service and optional direct-testing endpoint.
+AI_ENGINE_BASE_URL = os.getenv(
+    "AI_ENGINE_BASE_URL",
+    "http://127.0.0.1:8001",
+).rstrip("/")
+AI_ENGINE_REQUEST_TIMEOUT_SECONDS = int(
+    os.getenv("AI_ENGINE_REQUEST_TIMEOUT_SECONDS", "1800")
+)
+AI_ARTIFACT_URL_MAX_AGE_SECONDS = int(
+    os.getenv("AI_ARTIFACT_URL_MAX_AGE_SECONDS", "3600")
+)

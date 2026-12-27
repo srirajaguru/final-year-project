@@ -11,7 +11,7 @@ load_dotenv(PROJECT_ROOT / ".env")
 
 DJANGO_API_URL = os.getenv(
     "DJANGO_AI_INGEST_URL",
-    "http://127.0.0.1:8001/api/ai/ingest/",
+    "http://127.0.0.1:8000/api/ai/ingest/",
 )
 DJANGO_AI_API_TOKEN = os.getenv("DJANGO_AI_API_TOKEN", "")
 

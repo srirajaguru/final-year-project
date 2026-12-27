@@ -126,7 +126,7 @@ Place these values in the matching fields in `.env`. Set your own PostgreSQL pas
 
 Do not paste passwords or tokens into chat or commit them to Git.
 
-### 4. Start Django on port 8001
+### 4. Start Django on port 8000 (main application API)
 
 PowerShell window 1:
 
@@ -136,26 +136,41 @@ cd D:\Projects\myprojects
 cd backend
 python manage.py check
 python manage.py migrate
-python manage.py runserver 127.0.0.1:8001
+python manage.py runserver 127.0.0.1:8000
 ```
 
-Health endpoint: `http://127.0.0.1:8001/api/health/`.
+Django health endpoint: `http://127.0.0.1:8000/api/health/`.
 
-### 5. Start FastAPI on port 8000
+### 5. Start FastAPI/Uvicorn on port 8001 (internal AI service and direct testing)
 
 PowerShell window 2:
 
 ```powershell
 cd D:\Projects\myprojects
 .\venv\Scripts\Activate.ps1
-uvicorn ai_engine.api.main:app --host 127.0.0.1 --port 8000
+uvicorn ai_engine.api.main:app --host 127.0.0.1 --port 8001
 ```
 
-Health endpoint: `http://127.0.0.1:8000/health/`. API docs: `http://127.0.0.1:8000/docs`.
+FastAPI health endpoint: `http://127.0.0.1:8001/health/`. Direct testing / Swagger: `http://127.0.0.1:8001/docs`.
 
-Upload a test video using `POST /process-video/` in Swagger or the React Video Analysis page. FastAPI loads `datasets/models/ucf_crime_mil.pt` automatically when that checkpoint exists, samples up to 16 full-frame ViT embeddings, scores the video as NORMAL vs ANOMALOUS, and sends an above-threshold `GENERAL_ANOMALY` candidate to Django. To use a checkpoint elsewhere, set `UCF_CRIME_MIL_CHECKPOINT` before starting FastAPI. The model remains inactive when no trained checkpoint exists.
+### 6. Start the React development server
 
-### 6. Review annotated video and incident evidence
+PowerShell window 3:
+
+```powershell
+cd D:\Projects\myprojects\frontend
+npm run dev
+```
+
+Open `http://127.0.0.1:5173`. Vite forwards **all browser API traffic only to Django on port 8000**. React video uploads use `POST /api/ai/process-video/`; Django authenticates the user and forwards the file to FastAPI using `AI_ENGINE_BASE_URL=http://127.0.0.1:8001`. React never calls Uvicorn directly.
+
+Django also proxies the generated video, report and evidence URLs back to React using time-limited signed links. The FastAPI Swagger UI on port 8001 remains available for isolated AI testing.
+
+FastAPI sends AI alerts back to Django using `DJANGO_AI_INGEST_URL=http://127.0.0.1:8000/api/ai/ingest/`. Make sure the existing project-root `.env` uses port 8000 for this callback and port 8001 for `AI_ENGINE_BASE_URL`.
+
+FastAPI loads `datasets/models/ucf_crime_mil.pt` automatically when that checkpoint exists, samples up to 16 full-frame ViT embeddings, scores the video as NORMAL vs ANOMALOUS, and sends an above-threshold `GENERAL_ANOMALY` candidate to Django. To use a checkpoint elsewhere, set `UCF_CRIME_MIL_CHECKPOINT` before starting FastAPI. The model remains inactive when no trained checkpoint exists.
+
+### 7. Review annotated video and incident evidence
 
 Each successful `POST /process-video/` response now includes an `artifacts` object:
 - `annotated_video_url`: annotated MP4 with YOLO detections, ByteTrack IDs, movement labels, timestamps and the current example restricted-zone polygon.
@@ -171,7 +186,7 @@ Generated files are stored locally under `media/analysis/` by default. Set `ANAL
 
 The annotated video shows the current detector and rule-based outputs. It does not prove a particular crime occurred, and the general anomaly model remains inactive until a trained checkpoint exists.
 
-### 6. Run fusion tests
+### 8. Run fusion tests
 
 From the project root:
 
@@ -186,6 +201,8 @@ python -m unittest discover -s tests -p "test_*.py" -v
 - `/api/incidents/`: incident CRUD (authenticated).
 - `/api/alerts/`: alert CRUD (authenticated).
 - `POST /api/ai/ingest/`: AI ingestion protected by a shared bearer token.
+- `POST /api/ai/process-video/`: authenticated React upload endpoint; Django forwards the video to FastAPI.
+- `/api/ai/analysis-jobs/{id}/...`: signed, time-limited Django proxy routes for annotated video, reports and evidence.
 
 Dashboard-facing endpoints require Django authentication. React login/OTP is not implemented yet.
 

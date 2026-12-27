@@ -8,15 +8,9 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     proxy: {
+      // Every browser API request goes to Django. Django proxies AI requests
+      // to the internal FastAPI service running on port 8001.
       "/api": {
-        target: "http://127.0.0.1:8001",
-        changeOrigin: true
-      },
-      "/process-video/": {
-        target: "http://127.0.0.1:8000",
-        changeOrigin: true
-      },
-      "/analysis-jobs/": {
         target: "http://127.0.0.1:8000",
         changeOrigin: true
       }

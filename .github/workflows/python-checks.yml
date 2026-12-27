@@ -17,7 +17,18 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
+      - name: Install Django proxy test dependencies
+        run: python -m pip install "Django>=5.2,<6.2" "djangorestframework>=3.16" "django-cors-headers>=4.7" "requests>=2.32" "python-dotenv>=1.0"
       - name: Compile Python modules
         run: python -m compileall -q ai_engine backend tests tools
       - name: Run incident fusion tests
         run: python -m unittest discover -s tests -p "test_*.py" -v
+
+      - name: Test Django-to-FastAPI proxy
+        env:
+          DB_ENGINE: django.db.backends.sqlite3
+          DB_NAME: ":memory:"
+          DJANGO_SECRET_KEY: ci-test-key
+        run: |
+          cd backend
+          python manage.py test surveillance.tests --verbosity=2

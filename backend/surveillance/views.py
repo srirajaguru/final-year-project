@@ -1,7 +1,15 @@
 import hmac
 import os
+import re
+from pathlib import PurePosixPath
+from urllib.parse import quote
 
+import requests
+from django.conf import settings
+from django.core import signing
 from django.db import IntegrityError, transaction
+from django.http import HttpResponse, JsonResponse, StreamingHttpResponse
+from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status, viewsets
 from rest_framework.decorators import api_view, permission_classes
@@ -99,3 +107,303 @@ def ingest_ai_alert(request):
         "alert_id": alert.id,
         "alert_code": alert.alert_code,
     }, status=status.HTTP_201_CREATED)
+
+
+AI_VIDEO_MAX_BYTES = 100 * 1024 * 1024
+AI_ANALYSIS_ID_PATTERN = re.compile(r"^[0-9a-f]{32}$")
+AI_EVIDENCE_FILENAME_PATTERN = re.compile(r"^event_[0-9]{3}\.jpg$")
+
+
+def _artifact_signer():
+    return signing.TimestampSigner(salt="smart-cctv-analysis-artifacts")
+
+
+def _signed_artifact_url(analysis_id, kind, filename=None):
+    """Create a time-limited Django URL so media elements need no Basic Auth header."""
+    if not AI_ANALYSIS_ID_PATTERN.fullmatch(str(analysis_id)):
+        return None
+
+    signed_value = f"{analysis_id}:{kind}"
+    if kind == "evidence":
+        if not filename or not AI_EVIDENCE_FILENAME_PATTERN.fullmatch(filename):
+            return None
+        signed_value += f":{filename}"
+
+    token = quote(_artifact_signer().sign(signed_value), safe="")
+    if kind == "video":
+        route = reverse("ai-analysis-video", kwargs={"analysis_id": analysis_id})
+    elif kind == "report":
+        route = reverse("ai-analysis-report", kwargs={"analysis_id": analysis_id})
+    elif kind == "evidence":
+        route = reverse(
+            "ai-analysis-evidence",
+            kwargs={"analysis_id": analysis_id, "filename": filename},
+        )
+    else:
+        return None
+    return f"{route}?token={token}"
+
+
+def _rewrite_artifact_links(payload):
+    """Replace FastAPI URLs with signed same-origin Django proxy URLs."""
+    if not isinstance(payload, dict):
+        return payload
+
+    containers = [payload.get("artifacts")]
+    result = payload.get("results")
+    if isinstance(result, dict):
+        containers.append(result.get("artifacts"))
+    else:
+        result = {}
+
+    for artifacts in containers:
+        if not isinstance(artifacts, dict):
+            continue
+        analysis_id = artifacts.get("analysis_id")
+        if not analysis_id:
+            continue
+        artifacts["annotated_video_url"] = _signed_artifact_url(
+            analysis_id, "video"
+        )
+        artifacts["report_url"] = _signed_artifact_url(
+            analysis_id, "report"
+        )
+        for evidence in artifacts.get("evidence_images", []):
+            if isinstance(evidence, dict):
+                evidence["url"] = _signed_artifact_url(
+                    analysis_id,
+                    "evidence",
+                    PurePosixPath(str(evidence.get("url", ""))).name,
+                )
+
+    artifact_candidates = [
+        item for item in containers if isinstance(item, dict)
+    ]
+    analysis_id = next(
+        (item.get("analysis_id") for item in artifact_candidates if item.get("analysis_id")),
+        None,
+    )
+    # The upload response nests results under "results"; the saved report stores
+    # the processor result at its root. Support both representations.
+    fusion_candidates = [payload.get("incident_fusion")]
+    if isinstance(result, dict):
+        fusion_candidates.append(result.get("incident_fusion"))
+    if analysis_id:
+        for incident_fusion in fusion_candidates:
+            if not isinstance(incident_fusion, dict):
+                continue
+            for alert in incident_fusion.get("alerts", []):
+                if not isinstance(alert, dict) or not alert.get("evidence_image_url"):
+                    continue
+                filename = PurePosixPath(str(alert["evidence_image_url"])).name
+                alert["evidence_image_url"] = _signed_artifact_url(
+                    analysis_id, "evidence", filename
+                )
+    return payload
+
+
+def _valid_artifact_token(request, analysis_id, kind, filename=None):
+    token = request.GET.get("token", "")
+    expected = f"{analysis_id}:{kind}"
+    if kind == "evidence":
+        expected += f":{filename}"
+    if not token or not AI_ANALYSIS_ID_PATTERN.fullmatch(str(analysis_id)):
+        return False
+    try:
+        supplied = _artifact_signer().unsign(
+            token,
+            max_age=getattr(settings, "AI_ARTIFACT_URL_MAX_AGE_SECONDS", 3600),
+        )
+    except signing.BadSignature:
+        return False
+    return hmac.compare_digest(supplied, expected)
+
+
+def _ai_engine_url(path):
+    base_url = getattr(
+        settings, "AI_ENGINE_BASE_URL", "http://127.0.0.1:8001"
+    ).rstrip("/")
+    return f"{base_url}{path}"
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def process_video_proxy(request):
+    """Authenticated React -> Django -> FastAPI video-processing proxy."""
+    uploaded_file = request.FILES.get("file")
+    if uploaded_file is None:
+        return Response(
+            {"detail": "Select a video file using the 'file' field."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    if uploaded_file.size <= 0:
+        return Response(
+            {"detail": "Uploaded video is empty."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    if uploaded_file.size > AI_VIDEO_MAX_BYTES:
+        return Response(
+            {"detail": "Video exceeds the 100 MB limit."},
+            status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+        )
+
+    try:
+        uploaded_file.seek(0)
+        timeout = int(
+            getattr(settings, "AI_ENGINE_REQUEST_TIMEOUT_SECONDS", 1800)
+        )
+        upstream = requests.post(
+            _ai_engine_url("/process-video/"),
+            files={
+                "file": (
+                    uploaded_file.name,
+                    uploaded_file,
+                    uploaded_file.content_type or "application/octet-stream",
+                )
+            },
+            timeout=(10, timeout),
+        )
+    except requests.Timeout:
+        return Response(
+            {"detail": "The AI processing service timed out. Check the video and try again."},
+            status=status.HTTP_504_GATEWAY_TIMEOUT,
+        )
+    except requests.RequestException as exc:
+        return Response(
+            {
+                "detail": "Django could not connect to the AI processing service.",
+                "ai_engine_url": _ai_engine_url("/"),
+                "error": str(exc),
+            },
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+
+    try:
+        payload = upstream.json()
+    except ValueError:
+        return Response(
+            {
+                "detail": "The AI processing service returned an invalid response.",
+                "upstream_status": upstream.status_code,
+                "upstream_body": upstream.text[:500],
+            },
+            status=status.HTTP_502_BAD_GATEWAY,
+        )
+
+    if upstream.ok and isinstance(payload, dict):
+        _rewrite_artifact_links(payload)
+    return Response(payload, status=upstream.status_code)
+
+
+def _proxy_artifact_response(request, analysis_id, kind, filename=None):
+    """Proxy a signed artifact URL from FastAPI without exposing FastAPI to React."""
+    if kind == "evidence" and (
+        not filename or not AI_EVIDENCE_FILENAME_PATTERN.fullmatch(filename)
+    ):
+        return HttpResponse("Not found", status=404)
+
+    if not _valid_artifact_token(request, analysis_id, kind, filename):
+        return HttpResponse("Artifact link is invalid or expired.", status=403)
+
+    if kind == "video":
+        upstream_path = f"/analysis-jobs/{analysis_id}/video"
+    elif kind == "report":
+        upstream_path = f"/analysis-jobs/{analysis_id}/report"
+    else:
+        upstream_path = (
+            f"/analysis-jobs/{analysis_id}/evidence/{quote(filename, safe='')}"
+        )
+
+    headers = {}
+    range_header = request.headers.get("Range")
+    if range_header and kind == "video":
+        headers["Range"] = range_header
+
+    try:
+        upstream = requests.get(
+            _ai_engine_url(upstream_path),
+            headers=headers,
+            stream=(kind != "report"),
+            timeout=(5, 60),
+        )
+    except requests.RequestException:
+        return HttpResponse(
+            "Django could not retrieve the requested AI artifact.",
+            status=502,
+        )
+
+    if kind == "report":
+        try:
+            payload = upstream.json()
+        except ValueError:
+            body = upstream.content
+            response = HttpResponse(
+                body,
+                status=upstream.status_code,
+                content_type=upstream.headers.get(
+                    "Content-Type", "application/json"
+                ),
+            )
+            upstream.close()
+            return response
+
+        upstream_status = upstream.status_code
+        upstream.close()
+        if upstream_status >= 400:
+            return JsonResponse(payload, status=upstream_status, safe=isinstance(payload, dict))
+        _rewrite_artifact_links(payload)
+        return JsonResponse(payload, status=upstream_status, safe=isinstance(payload, dict))
+
+    if upstream.status_code >= 400:
+        body = upstream.content
+        response = HttpResponse(
+            body,
+            status=upstream.status_code,
+            content_type=upstream.headers.get("Content-Type", "text/plain"),
+        )
+        upstream.close()
+        return response
+
+    def stream_content():
+        try:
+            for chunk in upstream.iter_content(chunk_size=64 * 1024):
+                if chunk:
+                    yield chunk
+        finally:
+            upstream.close()
+
+    response = StreamingHttpResponse(
+        stream_content(),
+        status=upstream.status_code,
+        content_type=upstream.headers.get(
+            "Content-Type",
+            "video/mp4" if kind == "video" else "image/jpeg",
+        ),
+    )
+    response["Cache-Control"] = "private, no-store"
+    response["Content-Disposition"] = "inline"
+    for header_name in (
+        "Content-Length",
+        "Content-Range",
+        "Accept-Ranges",
+        "ETag",
+        "Last-Modified",
+    ):
+        if header_name in upstream.headers:
+            response[header_name] = upstream.headers[header_name]
+    return response
+
+
+def proxy_analysis_video(request, analysis_id):
+    return _proxy_artifact_response(request, analysis_id, "video")
+
+
+def proxy_analysis_report(request, analysis_id):
+    return _proxy_artifact_response(request, analysis_id, "report")
+
+
+def proxy_analysis_evidence(request, analysis_id, filename):
+    return _proxy_artifact_response(
+        request, analysis_id, "evidence", filename
+    )

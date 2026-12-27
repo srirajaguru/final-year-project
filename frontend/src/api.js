@@ -34,7 +34,7 @@ export async function signIn(username, password) {
     throw new Error("Login failed. Check your Django username and password, and confirm the user is active.");
   }
   if (!response.ok) {
-    throw new Error("Django API returned HTTP " + response.status + ". Check that Django is running on port 8001.");
+    throw new Error("Django API returned HTTP " + response.status + ". Check that Django is running on port 8000.");
   }
 
   sessionStorage.setItem(AUTH_KEY, authorization);
@@ -87,14 +87,13 @@ export function updateAlert(alertId, status) {
   });
 }
 
-export async function uploadVideo(file) {
+export function uploadVideo(file) {
   const form = new FormData();
   form.append("file", file);
 
-  const response = await fetch("/process-video/", {
+  // Authenticated request to Django; the browser never calls FastAPI directly.
+  return apiRequest("/api/ai/process-video/", {
     method: "POST",
     body: form
   });
-
-  return parseResponse(response);
 }
