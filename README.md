@@ -186,6 +186,18 @@ Generated files are stored locally under `media/analysis/` by default. Set `ANAL
 
 The annotated video shows the current detector and rule-based outputs. It does not prove a particular crime occurred, and the general anomaly model remains inactive until a trained checkpoint exists.
 
+### 7.1 Background video analysis jobs
+
+Video upload is asynchronous. React sends the upload to Django, Django forwards it to FastAPI, and FastAPI saves it before returning an HTTP `202 Accepted` response with a `job_id`. A single in-process worker performs CPU inference so two videos are not processed concurrently against the shared YOLO model.
+
+- `POST /process-video/`: accepts and queues an upload; returns the job ID immediately after the file is staged.
+- `GET /jobs/{job_id}`: returns `queued`, `processing`, `completed` or `failed`, the current stage, percentage, frame counts, and final result when complete.
+- `GET /api/ai/jobs/{job_id}/`: authenticated Django proxy used by React to poll job status.
+- The React Video Analysis page polls the Django endpoint and shows frame-based progress. It stores the active job ID in the current browser session so the page can resume monitoring after navigation or refresh.
+- Job metadata and staged uploads are stored under `media/analysis_jobs/`; generated video/evidence artifacts remain under `media/analysis/`.
+- On an AI service restart, jobs that were queued or processing are marked failed/interrupted. Submit those videos again.
+- Run one Uvicorn worker for this local implementation. The job queue is intentionally single-worker and file-backed; it is designed for the current single-machine CPU prototype, not multi-instance production deployment.
+
 ### 8. Run fusion tests
 
 From the project root:
@@ -203,7 +215,8 @@ Django stores each alert's validated relative evidence path on the associated in
 - `/api/incidents/`: incident CRUD (authenticated).
 - `/api/alerts/`: alert CRUD (authenticated).
 - `POST /api/ai/ingest/`: AI ingestion protected by a shared bearer token.
-- `POST /api/ai/process-video/`: authenticated React upload endpoint; Django forwards the video to FastAPI.
+- `POST /api/ai/process-video/`: authenticated upload endpoint; returns a queued job ID after forwarding the file to FastAPI.
+- `GET /api/ai/jobs/{job_id}/`: authenticated job-status endpoint for the React polling monitor.
 - `/api/ai/analysis-jobs/{id}/...`: signed, time-limited Django proxy routes for annotated video, reports and evidence.
 
 Dashboard-facing endpoints require Django authentication. React login/OTP is not implemented yet.

@@ -97,3 +97,7 @@ export function uploadVideo(file) {
     body: form
   });
 }
+
+export function getVideoJob(jobId) {
+  return apiRequest("/api/ai/jobs/" + encodeURIComponent(jobId) + "/");
+}

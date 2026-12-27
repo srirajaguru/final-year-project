@@ -6,7 +6,7 @@ import {
 } from "lucide-react";
 import {
   apiRequest, clearStoredAuth, getStoredAuth, loadDashboardData,
-  signIn, updateAlert, uploadVideo, createCamera
+  signIn, updateAlert, uploadVideo, getVideoJob, createCamera
 } from "./api";
 
 const NAV = [
@@ -185,8 +185,8 @@ function Overview({ data, navigate }) {
           <div className="distribution">{groups.map(([name, count]) => <div key={name}><div className="distribution-label"><span>{humanize(name)}</span><b>{count}</b></div><div className="bar-track"><i style={{ width: (count / data.incidents.length * 100) + "%" }} /></div></div>)}</div>}
       </section>
       <section className="panel"><div className="panel-heading"><div><h3>System components</h3><p>Local development services</p></div><Pill value="online" /></div>
-        <div className="component"><span><ShieldCheck size={17} /></span><div><b>Django backend</b><small>REST API · Port 8001</small></div><em>Online</em></div>
-        <div className="component"><span><Zap size={17} /></span><div><b>FastAPI AI service</b><small>Video processing · Port 8000</small></div><em>Online</em></div>
+        <div className="component"><span><ShieldCheck size={17} /></span><div><b>Django backend</b><small>REST API · Port 8000</small></div><em>Online</em></div>
+        <div className="component"><span><Zap size={17} /></span><div><b>FastAPI AI service</b><small>Video processing · Port 8001</small></div><em>Online</em></div>
         <div className="component"><span><Activity size={17} /></span><div><b>PostgreSQL</b><small>Incident and alert storage</small></div><em>Connected</em></div>
       </section>
     </div>
@@ -196,8 +196,14 @@ function Overview({ data, navigate }) {
 function VideoAnalysis({ onRefresh }) {
   const [file, setFile] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
+  const [pollWarning, setPollWarning] = useState("");
   const [response, setResponse] = useState(null);
+  const [job, setJob] = useState(null);
+  const [activeJobId, setActiveJobId] = useState(
+    () => sessionStorage.getItem("smart-cctv-active-video-job") || ""
+  );
   const input = useRef(null);
   const results = response?.results || {};
   const fusion = results.incident_fusion || {};
@@ -205,34 +211,107 @@ function VideoAnalysis({ onRefresh }) {
   const anomaly = results.learned_anomaly_model || {};
   const artifacts = response?.artifacts || results.artifacts || {};
 
+  useEffect(() => {
+    if (!activeJobId) return undefined;
+
+    let cancelled = false;
+    let timer;
+    let retryCount = 0;
+
+    const poll = async () => {
+      try {
+        const latest = await getVideoJob(activeJobId);
+        if (cancelled) return;
+
+        retryCount = 0;
+        setPollWarning("");
+        setJob(latest);
+
+        if (latest.status === "completed") {
+          sessionStorage.removeItem("smart-cctv-active-video-job");
+          setResponse({
+            status: "success",
+            filename: latest.filename,
+            message: "Video processing completed.",
+            artifacts: latest.result?.artifacts || {},
+            results: latest.result || {},
+          });
+          setBusy(false);
+          setActiveJobId("");
+          await onRefresh();
+          return;
+        }
+
+        if (latest.status === "failed") {
+          sessionStorage.removeItem("smart-cctv-active-video-job");
+          setError(latest.error || latest.message || "Video processing failed.");
+          setBusy(false);
+          setActiveJobId("");
+          return;
+        }
+
+        timer = window.setTimeout(poll, 1400);
+      } catch (err) {
+        if (cancelled) return;
+        retryCount += 1;
+        setPollWarning(
+          "Connection to the job monitor was interrupted. Retrying automatically."
+        );
+        timer = window.setTimeout(poll, Math.min(5000, 1200 + retryCount * 700));
+      }
+    };
+
+    setBusy(true);
+    poll();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [activeJobId, onRefresh]);
+
   async function submit(event) {
     event.preventDefault();
-    if (!file) return;
-    setBusy(true); setError(""); setResponse(null);
+    if (!file || busy) return;
+
+    setBusy(true);
+    setUploading(true);
+    setError("");
+    setPollWarning("");
+    setResponse(null);
+    setJob(null);
+
     try {
-      const result = await uploadVideo(file);
-      setResponse(result);
-      await onRefresh();
+      const accepted = await uploadVideo(file);
+      if (!accepted?.job_id) {
+        throw new Error("The AI service did not return a video job ID.");
+      }
+
+      sessionStorage.setItem("smart-cctv-active-video-job", accepted.job_id);
+      setJob(accepted);
+      setActiveJobId(accepted.job_id);
     } catch (err) {
-      setError(err.message || "Video processing failed.");
-    } finally {
+      setError(err.message || "Unable to submit video for processing.");
       setBusy(false);
+    } finally {
+      setUploading(false);
     }
   }
 
+  const progress = Math.max(0, Math.min(100, Number(job?.progress) || 0));
+
   return <div className="page">
-    <div className="section-intro"><span><FileVideo2 size={23} /></span><div><h2>Run AI video analysis</h2><p>Upload a CCTV recording. FastAPI will process it and forward incident candidates to Django.</p></div></div>
+    <div className="section-intro"><span><FileVideo2 size={23} /></span><div><h2>Run AI video analysis</h2><p>Upload a CCTV recording. Django queues the job and FastAPI processes it in the background.</p></div></div>
     <div className="analysis-grid">
       <section className="panel"><div className="panel-heading"><div><h3>Video input</h3><p>Choose a local video file to analyze</p></div><small className="step-label">01 / INPUT</small></div>
         <form onSubmit={submit}>
-          <button type="button" className={"drop-zone " + (file ? "selected" : "")} onClick={() => input.current?.click()} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); if (e.dataTransfer.files?.[0]) setFile(e.dataTransfer.files[0]); }}>
+          <button type="button" className={"drop-zone " + (file ? "selected" : "")} disabled={busy} onClick={() => input.current?.click()} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); if (!busy && e.dataTransfer.files?.[0]) setFile(e.dataTransfer.files[0]); }}>
             <span><UploadCloud size={25} /></span><b>{file ? file.name : "Drop your CCTV video here"}</b><small>{file ? (file.size / (1024 * 1024)).toFixed(1) + " MB · Ready to analyze" : "or click to browse from your computer"}</small><em>MP4, AVI, MOV, MKV · Maximum 100 MB</em>
           </button>
-          <input ref={input} type="file" accept=".mp4,.avi,.mov,.mkv,video/mp4,video/x-msvideo,video/quicktime" hidden onChange={(e) => setFile(e.target.files?.[0] || null)} />
-          {file && <button type="button" className="remove-file" onClick={() => { setFile(null); if (input.current) input.current.value = ""; }}><X size={13} /> Remove selected file</button>}
+          <input ref={input} type="file" accept=".mp4,.avi,.mov,.mkv,video/mp4,video/x-msvideo,video/quicktime" hidden disabled={busy} onChange={(e) => setFile(e.target.files?.[0] || null)} />
+          {file && <button type="button" className="remove-file" disabled={busy} onClick={() => { setFile(null); if (input.current) input.current.value = ""; }}><X size={13} /> Remove selected file</button>}
           {error && <div className="error-box">{error}</div>}
-          <button className="primary-button analyze-button" disabled={!file || busy || file.size > 100 * 1024 * 1024}>{busy ? "Processing video…" : <><Zap size={16} /> Start AI analysis</>}</button>
-          <p className="fine-print">Processing time depends on video length and CPU performance. Keep Django and FastAPI running.</p>
+          <button className="primary-button analyze-button" disabled={!file || busy || file.size > 100 * 1024 * 1024}>{uploading ? "Uploading video…" : busy ? "Processing in background…" : <><Zap size={16} /> Start AI analysis</>}</button>
+          <p className="fine-print">Uploads return immediately after queuing. Keep Django and FastAPI running while the AI worker processes the video.</p>
         </form>
       </section>
       <section className="panel"><div className="panel-heading"><div><h3>Analysis pipeline</h3><p>Processing sequence</p></div><Pill value="ready" /></div>
@@ -249,6 +328,16 @@ function VideoAnalysis({ onRefresh }) {
         </div>
       </section>
     </div>
+    {job && <section className="panel job-progress-panel" aria-live="polite">
+      <div className="job-progress-heading">
+        <div><span className="eyebrow">BACKGROUND ANALYSIS · {job.job_id}</span><h3>{job.message || "Video job status"}</h3><p>{job.stage || "queued"}{job.frames_processed ? " · " + job.frames_processed.toLocaleString() + (job.total_frames ? " / " + job.total_frames.toLocaleString() + " frames" : " frames processed") : ""}</p></div>
+        <Pill value={job.status || "queued"} />
+      </div>
+      <div className="job-progress-track"><i style={{ width: progress + "%" }} /></div>
+      <div className="job-progress-meta"><b>{progress}%</b><span>{job.status === "queued" ? "Waiting for the CPU worker" : job.status === "completed" ? "Analysis finished" : job.status === "failed" ? "Analysis failed" : "Processing video"}</span></div>
+      {pollWarning && <div className="job-poll-warning">{pollWarning}</div>}
+      {job.error && <div className="error-box">{job.error}</div>}
+    </section>}
     {response && <section className="panel result-panel">
       <div className="panel-heading"><div><span className="eyebrow">PROCESSING REPORT</span><h3>{response.filename || "Video analysis completed"}</h3><p>{response.message || "AI processing response"}</p></div><Pill value={response.status || "success"} /></div>
       <div className="result-metrics">
