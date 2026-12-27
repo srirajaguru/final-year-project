@@ -86,6 +86,14 @@ def ingest_ai_alert(request):
                 incident_type=data["incident_type"],
                 severity=data["severity"],
                 description=data.get("description", ""),
+                evidence_image_path=(
+                    f"{match.group(1)}/evidence/{match.group(2)}"
+                    if (match := re.fullmatch(
+                        r"/analysis-jobs/([0-9a-f]{32})/evidence/(event_[0-9]{3}\.jpg)",
+                        data.get("evidence_image_url", ""),
+                    ))
+                    else ""
+                ),
                 occurred_at=data["occurred_at"],
             )
             alert = Alert.objects.create(

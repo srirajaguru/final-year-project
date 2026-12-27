@@ -194,6 +194,8 @@ From the project root:
 python -m unittest discover -s tests -p "test_*.py" -v
 ```
 
+Django stores each alert's validated relative evidence path on the associated incident. The authenticated `GET /api/incidents/` response exposes a short-lived signed `evidence_image_url` for the React Alerts page; the browser retrieves the image through Django, not directly from FastAPI. Alerts created before this evidence field was added remain without an image; reprocess the source video to generate new alert records with evidence attached.
+
 ## Django API endpoints
 
 - `GET /api/health/`: health check.

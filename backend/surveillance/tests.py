@@ -4,7 +4,11 @@ from urllib.parse import parse_qs, urlsplit
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import RequestFactory, SimpleTestCase, override_settings
+from django.utils import timezone
 from rest_framework.test import APIRequestFactory, force_authenticate
+
+from .models import Incident
+from .serializers import AIAlertIngestSerializer, IncidentSerializer
 
 from .views import (
     _signed_artifact_url,
@@ -93,6 +97,67 @@ class AIEngineProxyTests(SimpleTestCase):
 
         self.assertTrue(_valid_artifact_token(request, analysis_id, "video"))
         self.assertFalse(_valid_artifact_token(request, analysis_id, "report"))
+
+
+
+
+@override_settings(
+    SECRET_KEY="test-secret-key",
+    ROOT_URLCONF="config.urls",
+    AI_ARTIFACT_URL_MAX_AGE_SECONDS=3600,
+)
+class IncidentEvidenceTests(SimpleTestCase):
+    def test_incident_serializer_returns_signed_evidence_url(self):
+        analysis_id = "c" * 32
+        incident = Incident(
+            id=42,
+            incident_type="RESTRICTED_AREA_ENTRY",
+            severity="HIGH",
+            description="Test incident",
+            occurred_at=timezone.now(),
+            evidence_image_path=(
+                f"{analysis_id}/evidence/event_001.jpg"
+            ),
+        )
+
+        data = IncidentSerializer(incident).data
+        evidence_url = data["evidence_image_url"]
+
+        self.assertTrue(
+            evidence_url.startswith(
+                f"/api/ai/analysis-jobs/{analysis_id}/evidence/event_001.jpg/?token="
+            )
+        )
+        self.assertNotIn("evidence_image_path", data)
+        token = parse_qs(urlsplit(evidence_url).query)["token"][0]
+        request = RequestFactory().get("/evidence/", {"token": token})
+        self.assertTrue(
+            _valid_artifact_token(
+                request, analysis_id, "evidence", "event_001.jpg"
+            )
+        )
+
+    def test_ai_alert_ingest_accepts_only_generated_relative_evidence_paths(self):
+        analysis_id = "d" * 32
+        valid_payload = {
+            "alert_code": "AI-evidence-test-1",
+            "incident_type": "RESTRICTED_AREA_ENTRY",
+            "severity": "HIGH",
+            "occurred_at": timezone.now().isoformat(),
+            "evidence_image_url": (
+                f"/analysis-jobs/{analysis_id}/evidence/event_001.jpg"
+            ),
+        }
+        serializer = AIAlertIngestSerializer(data=valid_payload)
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+
+        invalid_payload = {
+            **valid_payload,
+            "evidence_image_url": "https://example.com/private.jpg",
+        }
+        invalid_serializer = AIAlertIngestSerializer(data=invalid_payload)
+        self.assertFalse(invalid_serializer.is_valid())
+        self.assertIn("evidence_image_url", invalid_serializer.errors)
 
 
 if __name__ == "__main__":

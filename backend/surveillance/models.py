@@ -61,6 +61,8 @@ class Incident(models.Model):
     incident_type = models.CharField(max_length=50, choices=INCIDENT_TYPES)
     severity = models.CharField(max_length=20, choices=SEVERITY_LEVELS, default="MEDIUM")
     description = models.TextField(blank=True)
+    # Relative path inside the local FastAPI analysis-artifact store.
+    evidence_image_path = models.CharField(max_length=255, blank=True, default="")
     occurred_at = models.DateTimeField()
     created_at = models.DateTimeField(auto_now_add=True)
 

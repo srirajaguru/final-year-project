@@ -385,10 +385,24 @@ function Alerts({ alerts, incidents, onRefresh }) {
     <div className="section-toolbar"><div><b>{alerts.length} alert records</b><small>Review status is managed in Django.</small></div><div className="search-field"><Search size={16} /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search alerts" /></div></div>
     {error && <div className="error-box">{error}</div>}
     <section className="panel table-panel">{filtered.length === 0 ? <Empty icon={Bell} title="No matching alerts" detail="Alerts will appear here after AI processing." /> :
-      <div className="table-scroll"><table><thead><tr><th>ALERT CODE</th><th>INCIDENT</th><th>SEVERITY</th><th>REVIEW STATUS</th><th>CREATED</th><th>UPDATE STATUS</th></tr></thead><tbody>
+      <div className="table-scroll"><table><thead><tr><th>ALERT CODE</th><th>INCIDENT</th><th>EVIDENCE</th><th>SEVERITY</th><th>REVIEW STATUS</th><th>CREATED</th><th>UPDATE STATUS</th></tr></thead><tbody>
         {filtered.map((alert) => {
           const incident = incidentMap.get(alert.incident);
-          return <tr key={alert.id}><td className="mono">{alert.alert_code}</td><td>{humanize(incident?.incident_type)}</td><td><Pill value={incident?.severity} /></td><td><Pill value={alert.status} /></td><td>{formatDate(alert.created_at)}</td><td><select className="status-select" value={alert.status} disabled={updating === alert.id} onChange={(e) => changeStatus(alert.id, e.target.value)}><option value="NEW">New</option><option value="ACKNOWLEDGED">Acknowledged</option><option value="RESOLVED">Resolved</option></select></td></tr>;
+          return <tr key={alert.id}>
+            <td className="mono">{alert.alert_code}</td>
+            <td>{humanize(incident?.incident_type)}</td>
+            <td>
+              {incident?.evidence_image_url
+                ? <a className="alert-evidence-link" href={incident.evidence_image_url} target="_blank" rel="noreferrer" title="Open incident evidence">
+                    <img className="alert-evidence-thumb" src={incident.evidence_image_url} alt={"Evidence for " + humanize(incident.incident_type)} loading="lazy" />
+                  </a>
+                : <span className="alert-no-evidence">Not captured</span>}
+            </td>
+            <td><Pill value={incident?.severity} /></td>
+            <td><Pill value={alert.status} /></td>
+            <td>{formatDate(alert.created_at)}</td>
+            <td><select className="status-select" value={alert.status} disabled={updating === alert.id} onChange={(e) => changeStatus(alert.id, e.target.value)}><option value="NEW">New</option><option value="ACKNOWLEDGED">Acknowledged</option><option value="RESOLVED">Resolved</option></select></td>
+          </tr>;
         })}
       </tbody></table></div>}
     </section>

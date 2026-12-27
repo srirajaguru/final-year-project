@@ -67,6 +67,8 @@ def upload_alerts(alerts):
             "incident_type": item["incident_type"],
             "severity": item["severity"],
             "description": description,
+            # FastAPI sends only the generated relative evidence route.
+            "evidence_image_url": item.get("evidence_image_url", ""),
             # occurred_at is ingestion time; source video time is stored in description.
             "occurred_at": datetime.now(timezone.utc).isoformat(),
         }
