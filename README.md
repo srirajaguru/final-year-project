@@ -53,6 +53,7 @@ A fall-specific dataset is an optional supplementary benchmark only. GMDCSA24 ma
 ## Repository layout
 
 - `ai_engine/`: detection, tracking, analysis, ViT feature extraction, FastAPI service.
+- `ai_engine/api/jobs.py`: file-backed single-worker video job queue and persisted progress state.
 - `backend/`: Django project and surveillance API.
 - `frontend/`: React dashboard.
 - `datasets/README.md`: general surveillance dataset selection and evaluation protocol.
@@ -172,7 +173,7 @@ FastAPI loads `datasets/models/ucf_crime_mil.pt` automatically when that checkpo
 
 ### 7. Review annotated video and incident evidence
 
-Each successful `POST /process-video/` response now includes an `artifacts` object:
+After a job reaches `completed`, its `GET /jobs/{job_id}` response includes the final `result.artifacts` object:
 - `annotated_video_url`: annotated MP4 with YOLO detections, ByteTrack IDs, movement labels, timestamps and the current example restricted-zone polygon.
 - `evidence_images`: event frames associated with generated incident candidates.
 - `report_url`: stored JSON copy of the processing report.

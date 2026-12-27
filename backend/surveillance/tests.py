@@ -21,7 +21,7 @@ from .views import (
 @override_settings(
     SECRET_KEY="test-secret-key",
     AI_ENGINE_BASE_URL="http://127.0.0.1:8001",
-    AI_ENGINE_REQUEST_TIMEOUT_SECONDS=45,
+    AI_ENGINE_UPLOAD_TIMEOUT_SECONDS=45,
     ROOT_URLCONF="config.urls",
 )
 class AIEngineProxyTests(SimpleTestCase):
@@ -63,7 +63,7 @@ class AIEngineProxyTests(SimpleTestCase):
         self.assertTrue(
             post.call_args.args[0].startswith("http://127.0.0.1:8001/")
         )
-        self.assertEqual(post.call_args.kwargs["timeout"], (10, 180))
+        self.assertEqual(post.call_args.kwargs["timeout"], (10, 45))
         self.assertEqual(response.data["job_id"], job_id)
         self.assertEqual(response.data["status"], "queued")
 
