@@ -245,7 +245,17 @@ def _finalize_evidence(alerts, evidence_records, evidence_dir, analysis_id):
     return evidence_items
 
 
-def process_video(video_path):
+def _notify_progress(progress_callback, **values):
+    """Report progress without allowing UI bookkeeping to interrupt AI inference."""
+    if progress_callback is None:
+        return
+    try:
+        progress_callback(values)
+    except Exception as exc:
+        print(f"Progress update failed: {type(exc).__name__}: {exc}")
+
+
+def process_video(video_path, progress_callback=None):
     frame_count = 0
     detection_counts = Counter()
     unique_track_ids = set()
@@ -300,6 +310,15 @@ def process_video(video_path):
     evidence_dir = analysis_dir / "evidence"
     evidence_dir.mkdir(parents=True, exist_ok=True)
     annotated_video_path = analysis_dir / "annotated_video.mp4"
+    progress_interval = max(1, int(round(fps)))
+    _notify_progress(
+        progress_callback,
+        stage="detection_tracking",
+        progress=5,
+        frames_processed=0,
+        total_frames=total_frame_count if total_frame_count > 0 else None,
+        message="Running YOLOv11 detection and ByteTrack tracking.",
+    )
 
     try:
         # Stage 1: YOLOv11 detection + Stage 2: ByteTrack tracking.
@@ -432,6 +451,24 @@ def process_video(video_path):
 
             video_writer.write(annotated_frame)
 
+            if (
+                frame_count % progress_interval == 0
+                or (total_frame_count > 0 and frame_count >= total_frame_count)
+            ):
+                if total_frame_count > 0:
+                    frame_progress = min(frame_count / total_frame_count, 1.0)
+                    progress = 5 + int(frame_progress * 68)
+                else:
+                    progress = min(70, 5 + frame_count // progress_interval)
+                _notify_progress(
+                    progress_callback,
+                    stage="detection_tracking",
+                    progress=progress,
+                    frames_processed=frame_count,
+                    total_frames=total_frame_count if total_frame_count > 0 else None,
+                    message="Detecting objects, tracking people and analyzing movement.",
+                )
+
         if video_writer is not None:
             video_writer.release()
             video_writer = None
@@ -439,10 +476,28 @@ def process_video(video_path):
         if frame_count == 0 or not annotated_video_path.is_file():
             raise RuntimeError("The video decoder did not produce any frames.")
 
+        _notify_progress(
+            progress_callback,
+            stage="incident_fusion",
+            progress=78,
+            frames_processed=frame_count,
+            total_frames=total_frame_count if total_frame_count > 0 else None,
+            message="Combining temporal and spatial incident signals.",
+        )
+
         # Stage 5: fuse temporal + spatial signals; no ViT input at this stage.
         fusion_results = fusion_service.fuse_events(
             spatial_events=spatial_analyzer.events,
             sudden_movement_events=temporal_analyzer.sudden_movement_history,
+        )
+
+        _notify_progress(
+            progress_callback,
+            stage="vit_enrichment",
+            progress=82,
+            frames_processed=frame_count,
+            total_frames=total_frame_count if total_frame_count > 0 else None,
+            message="Extracting Vision Transformer features for candidate events.",
         )
 
         # Stage 6: ViT embedding extraction only for fused track-level candidate crops.
@@ -461,6 +516,15 @@ def process_video(video_path):
 
         fusion_service.attach_vit_features(
             fusion_results["alerts"], feature_track_ids, feature_dimensions=768
+        )
+
+        _notify_progress(
+            progress_callback,
+            stage="anomaly_scoring",
+            progress=88,
+            frames_processed=frame_count,
+            total_frames=total_frame_count if total_frame_count > 0 else None,
+            message="Running optional learned video-anomaly scoring.",
         )
 
         # Stage 7: score the whole video when a trained MIL checkpoint exists.
@@ -507,6 +571,15 @@ def process_video(video_path):
             fusion_results["alerts"], candidate_evidence, evidence_dir, analysis_id
         )
 
+        _notify_progress(
+            progress_callback,
+            stage="alert_synchronization",
+            progress=94,
+            frames_processed=frame_count,
+            total_frames=total_frame_count if total_frame_count > 0 else None,
+            message="Sending generated incident candidates to Django.",
+        )
+
         # Stage 8: final enriched candidate alerts are sent to Django.
         backend_sync = upload_alerts(fusion_results["alerts"])
 
@@ -540,6 +613,14 @@ def process_video(video_path):
 
         report_path = analysis_dir / "report.json"
         report_path.write_text(json.dumps(output, indent=2), encoding="utf-8")
+        _notify_progress(
+            progress_callback,
+            stage="finalizing",
+            progress=98,
+            frames_processed=frame_count,
+            total_frames=total_frame_count if total_frame_count > 0 else None,
+            message="Saving annotated video, evidence images and analysis report.",
+        )
         return output
 
     except Exception:

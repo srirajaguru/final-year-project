@@ -120,6 +120,7 @@ def ingest_ai_alert(request):
 AI_VIDEO_MAX_BYTES = 100 * 1024 * 1024
 AI_ANALYSIS_ID_PATTERN = re.compile(r"^[0-9a-f]{32}$")
 AI_EVIDENCE_FILENAME_PATTERN = re.compile(r"^event_[0-9]{3}\.jpg$")
+AI_JOB_ID_PATTERN = re.compile(r"^[0-9a-f]{32}$")
 
 
 def _artifact_signer():
@@ -157,12 +158,12 @@ def _rewrite_artifact_links(payload):
     if not isinstance(payload, dict):
         return payload
 
+    nested_payloads = [
+        value for value in (payload.get("results"), payload.get("result"))
+        if isinstance(value, dict)
+    ]
     containers = [payload.get("artifacts")]
-    result = payload.get("results")
-    if isinstance(result, dict):
-        containers.append(result.get("artifacts"))
-    else:
-        result = {}
+    containers.extend(item.get("artifacts") for item in nested_payloads)
 
     for artifacts in containers:
         if not isinstance(artifacts, dict):
@@ -194,8 +195,9 @@ def _rewrite_artifact_links(payload):
     # The upload response nests results under "results"; the saved report stores
     # the processor result at its root. Support both representations.
     fusion_candidates = [payload.get("incident_fusion")]
-    if isinstance(result, dict):
-        fusion_candidates.append(result.get("incident_fusion"))
+    fusion_candidates.extend(
+        item.get("incident_fusion") for item in nested_payloads
+    )
     if analysis_id:
         for incident_fusion in fusion_candidates:
             if not isinstance(incident_fusion, dict):
@@ -258,8 +260,9 @@ def process_video_proxy(request):
 
     try:
         uploaded_file.seek(0)
+        # FastAPI now returns a queued job ID after upload; inference runs in its worker.
         timeout = int(
-            getattr(settings, "AI_ENGINE_REQUEST_TIMEOUT_SECONDS", 1800)
+            getattr(settings, "AI_ENGINE_UPLOAD_TIMEOUT_SECONDS", 180)
         )
         upstream = requests.post(
             _ai_engine_url("/process-video/"),
@@ -293,6 +296,48 @@ def process_video_proxy(request):
         return Response(
             {
                 "detail": "The AI processing service returned an invalid response.",
+                "upstream_status": upstream.status_code,
+                "upstream_body": upstream.text[:500],
+            },
+            status=status.HTTP_502_BAD_GATEWAY,
+        )
+
+    if upstream.ok and isinstance(payload, dict):
+        _rewrite_artifact_links(payload)
+    return Response(payload, status=upstream.status_code)
+
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def proxy_video_job(request, job_id):
+    """Authenticated React -> Django -> FastAPI job-status proxy."""
+    if not AI_JOB_ID_PATTERN.fullmatch(str(job_id)):
+        return Response(
+            {"detail": "Video job not found."},
+            status=status.HTTP_404_NOT_FOUND,
+        )
+
+    try:
+        upstream = requests.get(
+            _ai_engine_url(f"/jobs/{job_id}"),
+            timeout=(5, 15),
+        )
+    except requests.RequestException as exc:
+        return Response(
+            {
+                "detail": "Django could not retrieve the AI job status.",
+                "error": str(exc),
+            },
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+
+    try:
+        payload = upstream.json()
+    except ValueError:
+        return Response(
+            {
+                "detail": "The AI processing service returned an invalid job response.",
                 "upstream_status": upstream.status_code,
                 "upstream_body": upstream.text[:500],
             },

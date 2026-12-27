@@ -3,23 +3,39 @@ from pathlib import Path
 import json
 import os
 import re
-import tempfile
+import shutil
 
 from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.responses import FileResponse, JSONResponse
 
-from ai_engine.api.artifacts import get_analysis_output_root, resolve_analysis_artifact
-from ai_engine.api.processor import get_anomaly_model_status, process_video
+from ai_engine.api.artifacts import resolve_analysis_artifact
+from ai_engine.api.jobs import (
+    create_job,
+    get_job,
+    get_job_upload_path,
+    new_job_id,
+    recover_incomplete_jobs,
+    submit_job,
+)
+from ai_engine.api.processor import get_anomaly_model_status
 
 app = FastAPI(
     title="Smart CCTV AI Service",
     description="YOLOv11 and ByteTrack video processing service",
-    version="1.1.0"
+    version="1.2.0"
 )
 
 ALLOWED_EXTENSIONS = {".mp4", ".avi", ".mov", ".mkv"}
 MAX_FILE_SIZE = 100 * 1024 * 1024  # 100 MB
 ANALYSIS_ID_PATTERN = re.compile(r"^[0-9a-f]{32}$")
+JOB_ID_PATTERN = re.compile(r"^[0-9a-f]{32}$")
+
+
+@app.on_event("startup")
+def recover_jobs_after_restart():
+    recovered = recover_incomplete_jobs()
+    if recovered:
+        print(f"Marked {recovered} unfinished video job(s) as interrupted.")
 
 
 @app.get("/")
@@ -38,63 +54,70 @@ def health_check():
         "models": ["YOLOv11", "ByteTrack", "Vision Transformer"],
         "general_anomaly_model": get_anomaly_model_status(),
         "artifact_storage_enabled": True,
+        "background_jobs_enabled": True,
+        "background_worker_count": 1,
         "timestamp": datetime.now(timezone.utc).isoformat()
     }
 
 
-@app.post("/process-video/")
+@app.post("/process-video/", status_code=202)
 def upload_and_process_video(file: UploadFile = File(...)):
+    """Save the upload, enqueue one CPU job, and return without waiting for inference."""
     extension = Path(file.filename or "").suffix.lower()
-
     if extension not in ALLOWED_EXTENSIONS:
-        raise HTTPException(
-            status_code=400,
-            detail="Unsupported video format."
-        )
+        raise HTTPException(status_code=400, detail="Unsupported video format.")
 
-    temp_path = None
+    job_id = new_job_id()
+    upload_path = get_job_upload_path(job_id, extension)
+    total_size = 0
 
     try:
-        with tempfile.NamedTemporaryFile(
-            suffix=extension,
-            delete=False
-        ) as temp_file:
-            temp_path = temp_file.name
-            total_size = 0
-
+        with upload_path.open("wb") as destination:
             while True:
                 chunk = file.file.read(1024 * 1024)
                 if not chunk:
                     break
-
                 total_size += len(chunk)
                 if total_size > MAX_FILE_SIZE:
                     raise HTTPException(
                         status_code=413,
                         detail="Video exceeds 100 MB limit."
                     )
-                temp_file.write(chunk)
+                destination.write(chunk)
 
         if total_size == 0:
-            raise HTTPException(
-                status_code=400,
-                detail="Uploaded video is empty."
-            )
+            raise HTTPException(status_code=400, detail="Uploaded video is empty.")
 
-        results = process_video(temp_path)
-        return {
-            "status": "success",
-            "message": "Video processing completed.",
-            "filename": file.filename,
-            "processed_at": datetime.now(timezone.utc).isoformat(),
-            "artifacts": results.get("artifacts", {}),
-            "results": results,
+        create_job(job_id, file.filename or upload_path.name)
+        submit_job(job_id, upload_path)
+        accepted = get_job(job_id) or {
+            "job_id": job_id,
+            "status": "queued",
+            "stage": "queued",
+            "progress": 0,
         }
-
+        return JSONResponse(status_code=202, content=accepted)
+    except HTTPException:
+        shutil.rmtree(upload_path.parent, ignore_errors=True)
+        raise
+    except Exception as exc:
+        shutil.rmtree(upload_path.parent, ignore_errors=True)
+        raise HTTPException(
+            status_code=500,
+            detail=f"Could not queue video analysis: {type(exc).__name__}: {exc}",
+        )
     finally:
-        if temp_path and os.path.exists(temp_path):
-            os.remove(temp_path)
         file.file.close()
+
+
+@app.get("/jobs/{job_id}")
+def get_video_job(job_id: str):
+    if not JOB_ID_PATTERN.fullmatch(job_id):
+        raise HTTPException(status_code=404, detail="Video job not found.")
+    job = get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Video job not found.")
+    return job
 
 
 def _get_existing_artifact(analysis_id: str, filename: str) -> Path:

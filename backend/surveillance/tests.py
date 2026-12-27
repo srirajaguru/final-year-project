@@ -14,6 +14,7 @@ from .views import (
     _signed_artifact_url,
     _valid_artifact_token,
     process_video_proxy,
+    proxy_video_job,
 )
 
 
@@ -29,31 +30,19 @@ class AIEngineProxyTests(SimpleTestCase):
         self.user = SimpleNamespace(is_authenticated=True)
 
     @patch("surveillance.views.requests.post")
-    def test_authenticated_video_upload_is_forwarded_to_fastapi_and_urls_are_rewritten(self, post):
-        analysis_id = "a" * 32
+    def test_authenticated_video_upload_is_queued_by_fastapi(self, post):
+        job_id = "a" * 32
         payload = {
-            "status": "success",
-            "artifacts": {
-                "analysis_id": analysis_id,
-                "annotated_video_url": f"/analysis-jobs/{analysis_id}/video",
-                "report_url": f"/analysis-jobs/{analysis_id}/report",
-                "evidence_images": [{
-                    "alert_id": "AI-test-1",
-                    "url": f"/analysis-jobs/{analysis_id}/evidence/event_001.jpg",
-                }],
-            },
-            "results": {
-                "incident_fusion": {
-                    "alerts": [{
-                        "alert_id": "AI-test-1",
-                        "evidence_image_url": f"/analysis-jobs/{analysis_id}/evidence/event_001.jpg",
-                    }]
-                }
-            },
+            "job_id": job_id,
+            "status": "queued",
+            "stage": "queued",
+            "progress": 0,
+            "filename": "sample.mp4",
+            "message": "Video uploaded. Waiting for the AI worker.",
         }
         upstream = Mock()
         upstream.ok = True
-        upstream.status_code = 200
+        upstream.status_code = 202
         upstream.json.return_value = payload
         post.return_value = upstream
 
@@ -69,19 +58,64 @@ class AIEngineProxyTests(SimpleTestCase):
 
         response = process_video_proxy(request)
 
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 202)
         post.assert_called_once()
         self.assertTrue(
             post.call_args.args[0].startswith("http://127.0.0.1:8001/")
         )
-        self.assertEqual(post.call_args.kwargs["timeout"], (10, 45))
-        video_url = response.data["artifacts"]["annotated_video_url"]
-        self.assertTrue(video_url.startswith("/api/ai/analysis-jobs/"))
+        self.assertEqual(post.call_args.kwargs["timeout"], (10, 180))
+        self.assertEqual(response.data["job_id"], job_id)
+        self.assertEqual(response.data["status"], "queued")
+
+
+    @patch("surveillance.views.requests.get")
+    def test_job_status_proxy_rewrites_artifact_urls_inside_completed_result(self, get):
+        job_id = "b" * 32
+        analysis_id = "c" * 32
+        payload = {
+            "job_id": job_id,
+            "status": "completed",
+            "progress": 100,
+            "result": {
+                "analysis_id": analysis_id,
+                "artifacts": {
+                    "analysis_id": analysis_id,
+                    "annotated_video_url": f"/analysis-jobs/{analysis_id}/video",
+                    "report_url": f"/analysis-jobs/{analysis_id}/report",
+                    "evidence_images": [{
+                        "alert_id": "AI-test-1",
+                        "url": f"/analysis-jobs/{analysis_id}/evidence/event_001.jpg",
+                    }],
+                },
+                "incident_fusion": {
+                    "alerts": [{
+                        "alert_id": "AI-test-1",
+                        "evidence_image_url": f"/analysis-jobs/{analysis_id}/evidence/event_001.jpg",
+                    }]
+                },
+            },
+        }
+        upstream = Mock()
+        upstream.ok = True
+        upstream.status_code = 200
+        upstream.json.return_value = payload
+        get.return_value = upstream
+
+        request = self.factory.get(f"/api/ai/jobs/{job_id}/")
+        force_authenticate(request, user=self.user)
+        response = proxy_video_job(request, job_id)
+
+        self.assertEqual(response.status_code, 200)
+        get.assert_called_once_with(
+            f"http://127.0.0.1:8001/jobs/{job_id}",
+            timeout=(5, 15),
+        )
+        video_url = response.data["result"]["artifacts"]["annotated_video_url"]
         self.assertIn("/video/?token=", video_url)
-        evidence_url = response.data["artifacts"]["evidence_images"][0]["url"]
+        evidence_url = response.data["result"]["artifacts"]["evidence_images"][0]["url"]
         self.assertIn("/evidence/event_001.jpg/?token=", evidence_url)
-        alert_evidence_url = response.data["results"]["incident_fusion"]["alerts"][0]["evidence_image_url"]
-        self.assertEqual(alert_evidence_url, evidence_url)
+        alert_url = response.data["result"]["incident_fusion"]["alerts"][0]["evidence_image_url"]
+        self.assertEqual(alert_url, evidence_url)
 
     def test_video_upload_requires_file(self):
         request = self.factory.post("/api/ai/process-video/", {}, format="multipart")

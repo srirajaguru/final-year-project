@@ -4,6 +4,7 @@ from .views import (
     health_check,
     ingest_ai_alert,
     process_video_proxy,
+    proxy_video_job,
     proxy_analysis_video,
     proxy_analysis_report,
     proxy_analysis_evidence,
@@ -22,6 +23,7 @@ urlpatterns = [
     path("", include(router.urls)),
     path("ai/ingest/", ingest_ai_alert, name="ai-alert-ingest"),
     path("ai/process-video/", process_video_proxy, name="ai-video-process"),
+    path("ai/jobs/<str:job_id>/", proxy_video_job, name="ai-video-job-status"),
     path(
         "ai/analysis-jobs/<str:analysis_id>/video/",
         proxy_analysis_video,
