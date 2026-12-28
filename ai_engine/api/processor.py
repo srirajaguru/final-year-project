@@ -29,6 +29,7 @@ model = YOLO("yolo11n.pt")
 vit_service = None
 anomaly_runtime = VideoAnomalyRuntime()
 MAX_CANDIDATE_EVIDENCE_IMAGES = 300
+CONTEXT_TRACK_CLASSES = {"person", "bicycle", "car", "motorcycle", "bus", "truck"}
 
 
 def get_vit_service():
@@ -62,10 +63,11 @@ class TemporalAnalyzer:
             stationary_speed_threshold=self.movement_threshold,
         )
 
-    def analyze(self, box, track_id, timestamp, diagonal):
+    def analyze(self, box, track_id, timestamp, diagonal, object_class="person"):
+        track_key = (str(object_class), int(track_id))
         x1, y1, x2, y2 = box
         center_x, center_y = (x1 + x2) / 2, (y1 + y2) / 2
-        previous = self.previous_positions.get(track_id)
+        previous = self.previous_positions.get(track_key)
 
         if previous is None:
             speed, movement = 0.0, "INITIALIZING"
@@ -84,7 +86,7 @@ class TemporalAnalyzer:
             else:
                 speed, movement = 0.0, "INITIALIZING"
 
-        previous_movement = self.latest_movement.get(track_id)
+        previous_movement = self.latest_movement.get(track_key)
         sudden_event = (
             movement == "SUDDEN_MOVEMENT"
             and previous_movement != "SUDDEN_MOVEMENT"
@@ -93,15 +95,20 @@ class TemporalAnalyzer:
             self.sudden_movement_events += 1
             self.sudden_movement_history.append({
                 "track_id": int(track_id),
+                "object_class": str(object_class),
                 "timestamp": round(float(timestamp), 3),
             })
 
-        self.previous_positions[track_id] = (center_x, center_y, timestamp)
-        self.latest_movement[track_id] = movement
+        self.previous_positions[track_key] = (center_x, center_y, timestamp)
+        self.latest_movement[track_key] = movement
         self.records_processed += 1
-        loitering_event = self.loitering_detector.update(track_id, timestamp, speed)
+        loitering_event = (
+            self.loitering_detector.update(track_id, timestamp, speed)
+            if object_class == "person" else None
+        )
         return {
             "track_id": int(track_id),
+            "object_class": str(object_class),
             "movement": movement,
             "normalized_speed": round(speed, 5),
             "sudden_event": sudden_event,
@@ -111,7 +118,8 @@ class TemporalAnalyzer:
     def get_summary(self):
         counts = Counter(self.latest_movement.values())
         return {
-            "tracked_people": len(self.latest_movement),
+            "tracked_objects": len(self.latest_movement),
+            "tracked_people": sum(1 for object_class, _ in self.latest_movement if object_class == "person"),
             "moving_tracks": counts.get("MOVING", 0),
             "stationary_tracks": counts.get("STATIONARY", 0),
             "sudden_movement_tracks": counts.get("SUDDEN_MOVEMENT", 0),
@@ -135,12 +143,13 @@ class SpatialAnalyzer:
             for x, y in self.zone_coordinates
         ], dtype=np.int32).reshape((-1, 1, 2))
 
-    def analyze(self, box, track_id, frame_width, frame_height, timestamp, frame_number):
+    def analyze(self, box, track_id, frame_width, frame_height, timestamp, frame_number, object_class="person"):
+        track_key = (str(object_class), int(track_id))
         zone = self.get_zone_polygon(frame_width, frame_height)
         x1, y1, x2, y2 = map(int, box)
         foot_point = ((x1 + x2) // 2, y2)
         inside = cv2.pointPolygonTest(zone, foot_point, False) >= 0
-        previous_inside = self.previous_zone_status.get(track_id, False)
+        previous_inside = self.previous_zone_status.get(track_key, False)
         event = None
 
         if inside and not previous_inside:
@@ -148,15 +157,17 @@ class SpatialAnalyzer:
                 "frame": int(frame_number),
                 "timestamp": round(float(timestamp), 3),
                 "track_id": int(track_id),
+                "object_class": str(object_class),
                 "event": "RESTRICTED_AREA_ENTRY",
                 "position_x": int(foot_point[0]),
                 "position_y": int(foot_point[1]),
             }
             self.events.append(event)
 
-        self.previous_zone_status[track_id] = inside
+        self.previous_zone_status[track_key] = inside
         return {
             "track_id": int(track_id),
+            "object_class": str(object_class),
             "inside_restricted_area": bool(inside),
             "entry_event": event,
         }
@@ -169,7 +180,7 @@ class SpatialAnalyzer:
         }
 
 
-def _extract_person_crop(frame, box):
+def _extract_object_crop(frame, box):
     height, width = frame.shape[:2]
     x1, y1, x2, y2 = map(int, box)
     x1, y1 = max(0, x1), max(0, y1)
@@ -181,7 +192,7 @@ def _extract_person_crop(frame, box):
 
 
 def _select_candidate_crops(alerts, candidate_crops):
-    """Select the nearest captured person crop for track-level fused alerts."""
+    """Select the nearest captured object crop for track-level fused alerts."""
     selected = []
     for alert in alerts:
         raw_track_id = alert.get("track_id")
@@ -190,22 +201,25 @@ def _select_candidate_crops(alerts, candidate_crops):
             continue
         track_id = int(raw_track_id)
         timestamp = float(alert["timestamp"])
+        object_class = alert.get("object_class", "person")
         matching = [
             item for item in candidate_crops
             if item["track_id"] == track_id
+            and item.get("object_class", "person") == object_class
         ]
         if not matching:
             continue
         best = min(matching, key=lambda item: abs(item["timestamp"] - timestamp))
         selected.append({
             "track_id": track_id,
+            "object_class": object_class,
             "timestamp": best["timestamp"],
             "crop": best["crop"],
         })
     return selected
 
 
-def _record_candidate_evidence(evidence_dir, evidence_records, frame, track_id, timestamp):
+def _record_candidate_evidence(evidence_dir, evidence_records, frame, track_id, timestamp, object_class=None):
     """Persist candidate-event frames to disk instead of retaining full frames in RAM."""
     if len(evidence_records) >= MAX_CANDIDATE_EVIDENCE_IMAGES:
         return
@@ -217,6 +231,7 @@ def _record_candidate_evidence(evidence_dir, evidence_records, frame, track_id, 
     if saved:
         evidence_records.append({
             "track_id": None if track_id is None else int(track_id),
+            "object_class": object_class,
             "timestamp": float(timestamp),
             "path": candidate_path,
         })
@@ -236,6 +251,7 @@ def _finalize_evidence(alerts, evidence_records, evidence_dir, analysis_id):
             if item["path"].is_file()
             and item["path"] not in used_paths
             and item["track_id"] == expected_track_id
+            and item.get("object_class") == alert.get("object_class")
         ]
         if not matching:
             continue
@@ -404,22 +420,26 @@ def process_video(video_path, progress_callback=None, camera_id=None, zone_coord
                     unique_track_ids.update(track_ids)
 
                     for box, class_id, track_id in zip(xyxy, classes, track_ids):
-                        if int(class_id) != 0:
+                        object_class = result.names[int(class_id)]
+                        if object_class not in CONTEXT_TRACK_CLASSES:
                             continue
-                        active_person_track_ids.add(int(track_id))
+                        if object_class == "person":
+                            active_person_track_ids.add(int(track_id))
 
-                        # Stage 3: temporal analysis.
+                        # Stage 3: temporal analysis for people and relevant vehicles.
                         temporal_result = temporal_analyzer.analyze(
-                            box, track_id, timestamp, diagonal
+                            box, track_id, timestamp, diagonal,
+                            object_class=object_class,
                         )
 
-                        # Stage 4: spatial analysis.
+                        # Stage 4: spatial context for every supported tracked class.
                         spatial_result = spatial_analyzer.analyze(
                             box, track_id, frame_width, frame_height,
-                            timestamp, frame_count
+                            timestamp, frame_count, object_class=object_class,
                         )
                         movement_labels.append((
                             int(box[0]), max(18, int(box[1]) - 8),
+                            object_class,
                             temporal_result["movement"],
                             temporal_result["normalized_speed"],
                             spatial_result["inside_restricted_area"],
@@ -431,16 +451,17 @@ def process_video(video_path, progress_callback=None, camera_id=None, zone_coord
                             or spatial_result["entry_event"]
                             or temporal_result["loitering_event"]
                         ):
-                            crop = _extract_person_crop(frame, box)
+                            crop = _extract_object_crop(frame, box)
                             if crop is not None:
                                 candidate_crops.append({
                                     "track_id": int(track_id),
+                                    "object_class": object_class,
                                     "timestamp": float(timestamp),
                                     "crop": crop,
                                 })
                             _record_candidate_evidence(
                                 evidence_dir, candidate_evidence, frame,
-                                track_id, timestamp,
+                                track_id, timestamp, object_class=object_class,
                             )
 
             crowd_event = crowd_detector.update(active_person_track_ids, timestamp, frame_count)
@@ -449,11 +470,11 @@ def process_video(video_path, progress_callback=None, camera_id=None, zone_coord
                     evidence_dir, candidate_evidence, frame, None, timestamp
                 )
 
-            for x, y, movement, speed, inside_zone, is_loitering in movement_labels:
+            for x, y, object_class, movement, speed, inside_zone, is_loitering in movement_labels:
                 label = (
-                    f"ID movement: LOITERING | v={speed:.3f}"
+                    f"{object_class.upper()}: LOITERING | v={speed:.3f}"
                     if is_loitering
-                    else f"ID movement: {movement} | v={speed:.3f}"
+                    else f"{object_class.upper()}: {movement} | v={speed:.3f}"
                 )
                 cv2.putText(
                     annotated_frame, label, (max(4, x), y),
@@ -561,10 +582,6 @@ def process_video(video_path, progress_callback=None, camera_id=None, zone_coord
             vit_feature_count = len(embeddings)
             feature_track_ids.update(extracted_ids)
 
-        fusion_service.attach_vit_features(
-            fusion_results["alerts"], feature_track_ids, feature_dimensions=768
-        )
-
         _notify_progress(
             progress_callback,
             stage="anomaly_scoring",
@@ -612,6 +629,11 @@ def process_video(video_path, progress_callback=None, camera_id=None, zone_coord
                 "status": "no_sampled_frames",
                 "message": "The source video did not yield frames for anomaly scoring.",
             }
+
+        # ViT is the final selective visual-evidence stage, after multi-signal fusion.
+        fusion_service.attach_vit_features(
+            fusion_results["alerts"], feature_track_ids, feature_dimensions=768
+        )
 
         fusion_results["total_alerts"] = len(fusion_results["alerts"])
         evidence_items = _finalize_evidence(

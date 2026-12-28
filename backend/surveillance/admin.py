@@ -23,13 +23,15 @@ class IncidentAdmin(admin.ModelAdmin):
         'id',
         'camera',
         'person_track_id',
+        'object_track_id',
+        'object_class',
         'incident_type',
         'severity',
         'occurred_at'
     )
 
     list_filter = ('incident_type', 'severity')
-    search_fields = ('description',)
+    search_fields = ('description', 'object_class')
 
 
 @admin.register(Alert)

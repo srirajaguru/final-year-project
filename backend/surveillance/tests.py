@@ -227,6 +227,21 @@ class IncidentEvidenceTests(SimpleTestCase):
             )
         )
 
+
+    def test_ai_alert_ingest_accepts_tracked_vehicle_metadata(self):
+        payload = {
+            "alert_code": "AI-object-test-1",
+            "incident_type": "VEHICLE_ZONE_ENTRY",
+            "severity": "HIGH",
+            "object_track_id": 42,
+            "object_class": "car",
+            "occurred_at": timezone.now().isoformat(),
+        }
+        serializer = AIAlertIngestSerializer(data=payload)
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+        self.assertEqual(serializer.validated_data["object_track_id"], 42)
+        self.assertEqual(serializer.validated_data["object_class"], "car")
+
     def test_ai_alert_ingest_accepts_only_generated_relative_evidence_paths(self):
         analysis_id = "d" * 32
         valid_payload = {

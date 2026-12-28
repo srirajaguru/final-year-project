@@ -30,7 +30,7 @@ class ViTFeatureService:
         return feature.squeeze(0).cpu().numpy()
 
     def extract_crop_features(self, candidates):
-        """Accept only person crops selected by temporal/spatial fusion."""
+        """Embed selected person or vehicle crops after temporal/spatial fusion."""
         embeddings = []
         extracted_ids = []
         for item in candidates:

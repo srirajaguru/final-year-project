@@ -31,6 +31,9 @@ class Incident(models.Model):
         ("LOITERING", "Loitering"),
         ("CROWD_ANOMALY", "Crowd Anomaly"),
         ("VEHICLE_ANOMALY", "Vehicle Anomaly"),
+        ("VEHICLE_ZONE_ENTRY", "Vehicle Restricted-Zone Entry"),
+        ("OBJECT_ZONE_ENTRY", "Tracked Object Restricted-Zone Entry"),
+        ("OBJECT_MOTION_ANOMALY", "Tracked Object Motion Anomaly"),
         ("POSSIBLE_VIOLENCE", "Possible Violence"),
         ("GENERAL_ANOMALY", "General Anomaly"),
         ("MULTIPLE_SIGNALS", "Multiple Signals"),
@@ -63,7 +66,10 @@ class Incident(models.Model):
         Camera, on_delete=models.SET_NULL, null=True, blank=True,
         related_name="incidents",
     )
+    # Retained for compatibility with existing records and API clients.
     person_track_id = models.IntegerField(null=True, blank=True)
+    object_track_id = models.IntegerField(null=True, blank=True)
+    object_class = models.CharField(max_length=50, blank=True, default="")
     incident_type = models.CharField(max_length=50, choices=INCIDENT_TYPES)
     severity = models.CharField(max_length=20, choices=SEVERITY_LEVELS, default="MEDIUM")
     description = models.TextField(blank=True)

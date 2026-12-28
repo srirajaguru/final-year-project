@@ -47,6 +47,59 @@ class IncidentFusionServiceTests(unittest.TestCase):
         self.assertIsNone(result["alerts"][1]["track_id"])
         self.assertTrue(all(alert["requires_human_review"] for alert in result["alerts"]))
 
+
+    def test_temporal_spatial_and_loitering_signals_merge_for_same_object(self):
+        service = IncidentFusionService(time_window=5)
+        result = service.fuse_events(
+            spatial_events=[{
+                "track_id": 8, "object_class": "person", "timestamp": 10.0,
+            }],
+            sudden_movement_events=[{
+                "track_id": 8, "object_class": "person", "timestamp": 12.0,
+            }],
+            loitering_events=[{
+                "track_id": 8, "object_class": "person",
+                "timestamp": 14.0, "dwell_seconds": 20.0,
+            }],
+        )
+        self.assertEqual(result["total_alerts"], 1)
+        alert = result["alerts"][0]
+        self.assertEqual(alert["incident_type"], "MULTIPLE_SIGNALS")
+        self.assertEqual(alert["object_class"], "person")
+        self.assertEqual(alert["track_id"], 8)
+        self.assertEqual(alert["signal_count"], 3)
+        self.assertIn("RESTRICTED_AREA_ENTRY", alert["evidence"])
+        self.assertIn("SUDDEN_MOVEMENT", alert["evidence"])
+        self.assertTrue(alert["requires_human_review"])
+
+    def test_signals_from_different_objects_are_not_merged(self):
+        service = IncidentFusionService(time_window=5)
+        result = service.fuse_events(
+            spatial_events=[{
+                "track_id": 8, "object_class": "person", "timestamp": 10.0,
+            }],
+            sudden_movement_events=[{
+                "track_id": 21, "object_class": "car", "timestamp": 11.0,
+            }],
+        )
+        self.assertEqual(result["total_alerts"], 2)
+        self.assertEqual(
+            {alert["incident_type"] for alert in result["alerts"]},
+            {"RESTRICTED_AREA_ENTRY", "VEHICLE_ANOMALY"},
+        )
+
+    def test_vehicle_zone_entry_is_distinct_from_person_intrusion(self):
+        service = IncidentFusionService()
+        result = service.fuse_events(
+            spatial_events=[{
+                "track_id": 5, "object_class": "car", "timestamp": 2.0,
+            }],
+            sudden_movement_events=[],
+        )
+        alert = result["alerts"][0]
+        self.assertEqual(alert["incident_type"], "VEHICLE_ZONE_ENTRY")
+        self.assertEqual(alert["object_class"], "car")
+
     def test_video_level_mil_candidate_is_general_and_requires_review(self):
         service = IncidentFusionService()
         result = {

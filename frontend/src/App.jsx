@@ -495,13 +495,17 @@ function Cameras({ cameras, onRefresh }) {
 function Incidents({ incidents, cameras }) {
   const [query, setQuery] = useState("");
   const cameraMap = new Map(cameras.map((camera) => [camera.id, camera.name]));
-  const filtered = incidents.filter((item) => (humanize(item.incident_type) + " " + item.id + " " + (item.person_track_id || "")).toLowerCase().includes(query.toLowerCase()));
+  const filtered = incidents.filter((item) => (
+    humanize(item.incident_type) + " " +
+    humanize(item.object_class || (item.person_track_id != null ? "person" : "")) + " " +
+    item.id + " " + (item.object_track_id ?? item.person_track_id ?? "")
+  ).toLowerCase().includes(query.toLowerCase()));
 
   return <div className="page">
     <div className="section-toolbar"><div><b>{incidents.length} incident records</b><small>AI-generated candidates; confirm through human review.</small></div><div className="search-field"><Search size={16} /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search incidents" /></div></div>
     <section className="panel table-panel">{filtered.length === 0 ? <Empty icon={Activity} title="No matching incidents" detail="Try a different search or upload a recording." /> :
-      <div className="table-scroll"><table><thead><tr><th>INCIDENT</th><th>CAMERA</th><th>TRACK ID</th><th>SEVERITY</th><th>OCCURRED AT</th><th>CREATED</th></tr></thead><tbody>
-        {filtered.map((item) => <tr key={item.id}><td><b>{humanize(item.incident_type)}</b><small>Incident #{item.id}</small></td><td>{cameraMap.get(item.camera) || (item.camera ? "Camera #" + item.camera : "Video upload")}</td><td>#{item.person_track_id ?? "—"}</td><td><Pill value={item.severity} /></td><td>{formatDate(item.occurred_at)}</td><td>{formatDate(item.created_at)}</td></tr>)}
+      <div className="table-scroll"><table><thead><tr><th>INCIDENT</th><th>CAMERA</th><th>DETECTED OBJECT</th><th>TRACK ID</th><th>SEVERITY</th><th>OCCURRED AT</th><th>CREATED</th></tr></thead><tbody>
+        {filtered.map((item) => <tr key={item.id}><td><b>{humanize(item.incident_type)}</b><small>Incident #{item.id}</small></td><td>{cameraMap.get(item.camera) || (item.camera ? "Camera #" + item.camera : "Video upload")}</td><td>{humanize(item.object_class || (item.person_track_id != null ? "person" : "")) || "Scene-level"}</td><td>#{item.object_track_id ?? item.person_track_id ?? "—"}</td><td><Pill value={item.severity} /></td><td>{formatDate(item.occurred_at)}</td><td>{formatDate(item.created_at)}</td></tr>)}
       </tbody></table></div>}
     </section>
   </div>;

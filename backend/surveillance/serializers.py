@@ -49,6 +49,8 @@ class IncidentSerializer(serializers.ModelSerializer):
             "id",
             "camera",
             "person_track_id",
+            "object_track_id",
+            "object_class",
             "incident_type",
             "severity",
             "description",
@@ -101,6 +103,17 @@ class AIAlertIngestSerializer(serializers.Serializer):
     person_track_id = serializers.IntegerField(
         required=False,
         allow_null=True,
+    )
+
+    object_track_id = serializers.IntegerField(
+        required=False,
+        allow_null=True,
+    )
+
+    object_class = serializers.CharField(
+        max_length=50,
+        required=False,
+        allow_blank=True,
     )
 
     incident_type = serializers.ChoiceField(

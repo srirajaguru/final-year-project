@@ -84,6 +84,8 @@ def ingest_ai_alert(request):
             incident = Incident.objects.create(
                 camera=data.get("camera"),
                 person_track_id=data.get("person_track_id"),
+                object_track_id=data.get("object_track_id"),
+                object_class=data.get("object_class", ""),
                 incident_type=data["incident_type"],
                 severity=data["severity"],
                 description=data.get("description", ""),

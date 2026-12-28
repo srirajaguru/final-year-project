@@ -63,7 +63,11 @@ def upload_alerts(alerts, camera_id=None):
         payload = {
             "alert_code": item["alert_id"],
             "camera": camera_id,
-            "person_track_id": item.get("track_id"),
+            "person_track_id": (
+                item.get("track_id") if item.get("object_class") == "person" else None
+            ),
+            "object_track_id": item.get("track_id"),
+            "object_class": item.get("object_class") or "",
             "incident_type": item["incident_type"],
             "severity": item["severity"],
             "description": description,
