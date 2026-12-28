@@ -54,6 +54,7 @@ A fall-specific dataset is an optional supplementary benchmark only. GMDCSA24 ma
 
 - `ai_engine/`: detection, tracking, analysis, ViT feature extraction, FastAPI service.
 - `ai_engine/api/jobs.py`: file-backed single-worker video job queue and persisted progress state.
+- `ai_engine/analysis/surveillance_rules.py`: normalized camera-zone validation, loitering dwell and crowd-density confirmation rules.
 - `backend/`: Django project and surveillance API.
 - `frontend/`: React dashboard.
 - `datasets/README.md`: general surveillance dataset selection and evaluation protocol.
@@ -199,6 +200,16 @@ Video upload is asynchronous. React sends the upload to Django, Django forwards 
 - On an AI service restart, jobs that were queued or processing are marked failed/interrupted. Submit those videos again.
 - Run one Uvicorn worker for this local implementation. The job queue is intentionally single-worker and file-backed; it is designed for the current single-machine CPU prototype, not multi-instance production deployment.
 
+### 7.2 Camera zones and lightweight behavior rules
+
+Each camera stores a restricted-zone polygon as normalized JSON points in `Camera.restricted_zone`. Coordinates use the range 0..1 with the image origin at the top-left. Select a camera on the Video Analysis page to apply that saved polygon to the uploaded video and associate its resulting alerts with that camera. The default polygon is only an example; calibrate the coordinates against each camera image.
+
+The processor also adds two conservative temporal rules:
+- **Loitering candidate:** a tracked person remains below the stationary-speed threshold for `LOITERING_DWELL_SECONDS` continuously (default 20 seconds).
+- **Crowd-density candidate:** at least `CROWD_MIN_PERSONS` tracked people remain present for `CROWD_CONFIRMATION_SECONDS` (defaults 6 people for 5 seconds).
+
+These are explainable rule-based candidates, not semantic recognition of suspicious intent, violence, or a crime. They require human review. Thresholds can be adjusted in the project-root `.env`. Crowd events store a full-frame evidence image; loitering events use a matched person frame where available.
+
 ### 8. Run fusion tests
 
 From the project root:
@@ -233,4 +244,4 @@ Dashboard-facing endpoints require Django authentication. React login/OTP is not
 
 ## Current development scope
 
-The repository includes the AI processing pipeline, Django ingestion backend, React dashboard, UCF-Crime feature extraction/training/evaluation scripts, and a live FastAPI inference adapter for the trained video-level MIL anomaly scorer. The next model milestone is to download UCF-Crime, train the checkpoint, measure official test performance, and cross-check against ShanghaiTech and Avenue. Live-camera integration, broader object/activity signals, model-based event classification, notification delivery, SMTP email OTP, and production hardening remain staged future work.
+The repository includes the AI processing pipeline, Django ingestion backend, React dashboard, UCF-Crime feature extraction/training/evaluation scripts, a live FastAPI inference adapter for the trained video-level MIL anomaly scorer, camera-specific restricted zones, and basic loitering/crowd-density candidates. Zones must be calibrated for each camera view, and behavior thresholds require evaluation on representative footage before operational use. Live-camera integration, broader object/activity signals, model-based event classification, notification delivery, SMTP email OTP, and production hardening remain staged future work.

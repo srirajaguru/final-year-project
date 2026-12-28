@@ -6,7 +6,7 @@ import {
 } from "lucide-react";
 import {
   apiRequest, clearStoredAuth, getStoredAuth, loadDashboardData,
-  signIn, updateAlert, uploadVideo, getVideoJob, createCamera
+  signIn, updateAlert, uploadVideo, getVideoJob, createCamera, updateCamera
 } from "./api";
 
 const NAV = [
@@ -118,7 +118,7 @@ function Sidebar({ page, setPage, onLogout, open, setOpen }) {
         <div className="sidebar-bottom">
           <div className="pipeline-chip"><span><Activity size={17} /></span><div><b>AI pipeline</b><small>Connected locally</small></div><i /></div>
           <button className="logout-link" onClick={onLogout}><LogOut size={17} /> Sign out</button>
-          <small className="version-label">SENTINEL · PHASE 2</small>
+          <small className="version-label">SENTINEL · PHASE 3</small>
         </div>
       </aside>
     </>
@@ -193,7 +193,7 @@ function Overview({ data, navigate }) {
   </div>;
 }
 
-function VideoAnalysis({ onRefresh }) {
+function VideoAnalysis({ onRefresh, cameras }) {
   const [file, setFile] = useState(null);
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -204,6 +204,7 @@ function VideoAnalysis({ onRefresh }) {
   const [activeJobId, setActiveJobId] = useState(
     () => sessionStorage.getItem("smart-cctv-active-video-job") || ""
   );
+  const [selectedCameraId, setSelectedCameraId] = useState("");
   const input = useRef(null);
   const results = response?.results || {};
   const fusion = results.incident_fusion || {};
@@ -281,7 +282,7 @@ function VideoAnalysis({ onRefresh }) {
     setJob(null);
 
     try {
-      const accepted = await uploadVideo(file);
+      const accepted = await uploadVideo(file, selectedCameraId || null);
       if (!accepted?.job_id) {
         throw new Error("The AI service did not return a video job ID.");
       }
@@ -304,6 +305,13 @@ function VideoAnalysis({ onRefresh }) {
     <div className="analysis-grid">
       <section className="panel"><div className="panel-heading"><div><h3>Video input</h3><p>Choose a local video file to analyze</p></div><small className="step-label">01 / INPUT</small></div>
         <form onSubmit={submit}>
+          <label className="camera-select-field">Camera / restricted zone
+            <select value={selectedCameraId} disabled={busy} onChange={(e) => setSelectedCameraId(e.target.value)}>
+              <option value="">No camera selected (example zone)</option>
+              {cameras.filter((camera) => camera.is_active).map((camera) => <option key={camera.id} value={camera.id}>{camera.name} · {camera.location || "Location not set"}</option>)}
+            </select>
+            <small>Select a camera to apply its saved restricted-zone polygon and associate generated alerts with that camera.</small>
+          </label>
           <button type="button" className={"drop-zone " + (file ? "selected" : "")} disabled={busy} onClick={() => input.current?.click()} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); if (!busy && e.dataTransfer.files?.[0]) setFile(e.dataTransfer.files[0]); }}>
             <span><UploadCloud size={25} /></span><b>{file ? file.name : "Drop your CCTV video here"}</b><small>{file ? (file.size / (1024 * 1024)).toFixed(1) + " MB · Ready to analyze" : "or click to browse from your computer"}</small><em>MP4, AVI, MOV, MKV · Maximum 100 MB</em>
           </button>
@@ -389,47 +397,98 @@ function VideoAnalysis({ onRefresh }) {
 }
 
 function Cameras({ cameras, onRefresh }) {
+  const defaultZone = "[[0.60, 0.30], [0.95, 0.30], [0.95, 0.90], [0.60, 0.90]]";
+  const blankForm = {
+    name: "", camera_type: "IP_CAMERA", stream_url: "", location: "",
+    restricted_zone: defaultZone, is_active: true
+  };
   const [showForm, setShowForm] = useState(false);
+  const [editingCameraId, setEditingCameraId] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [form, setForm] = useState({ name: "", camera_type: "IP_CAMERA", stream_url: "", location: "", is_active: true });
+  const [form, setForm] = useState(blankForm);
+
+  function openCreate() {
+    setEditingCameraId(null);
+    setForm({ ...blankForm });
+    setError("");
+    setShowForm((value) => !value);
+  }
+
+  function openEdit(camera) {
+    setEditingCameraId(camera.id);
+    setForm({
+      name: camera.name || "",
+      camera_type: camera.camera_type || "IP_CAMERA",
+      stream_url: camera.stream_url || "",
+      location: camera.location || "",
+      restricted_zone: JSON.stringify(camera.restricted_zone || [], null, 2),
+      is_active: Boolean(camera.is_active),
+    });
+    setError("");
+    setShowForm(true);
+  }
 
   async function submit(event) {
-    event.preventDefault(); setBusy(true); setError("");
+    event.preventDefault();
+    setBusy(true);
+    setError("");
     try {
-      await createCamera({ ...form, stream_url: form.stream_url || null });
-      setForm({ name: "", camera_type: "IP_CAMERA", stream_url: "", location: "", is_active: true });
+      let zone;
+      try {
+        zone = JSON.parse(form.restricted_zone);
+      } catch {
+        throw new Error("Restricted zone must be valid JSON containing [x, y] points.");
+      }
+      const payload = {
+        ...form,
+        stream_url: form.stream_url || null,
+        restricted_zone: zone,
+      };
+      if (editingCameraId) {
+        await updateCamera(editingCameraId, payload);
+      } else {
+        await createCamera(payload);
+      }
+      setForm({ ...blankForm });
+      setEditingCameraId(null);
       setShowForm(false);
       await onRefresh();
     } catch (err) {
-      setError(err.message || "Unable to create camera.");
+      setError(err.message || "Unable to save camera.");
     } finally {
       setBusy(false);
     }
   }
 
   return <div className="page">
-    <div className="section-toolbar"><div><b>{cameras.length} registered cameras</b><small>Camera records stored in Django.</small></div><button className="primary-button" onClick={() => setShowForm(!showForm)}><Plus size={16} /> Add camera</button></div>
-    {showForm && <section className="panel form-panel"><div className="panel-heading"><div><h3>Register a camera</h3><p>Add camera metadata to the Django database.</p></div><button className="icon-button" onClick={() => setShowForm(false)}><X size={17} /></button></div>
+    <div className="section-toolbar"><div><b>{cameras.length} registered cameras</b><small>Camera records and restricted-zone polygons stored in Django.</small></div><button className="primary-button" onClick={openCreate}><Plus size={16} /> Add camera</button></div>
+    {showForm && <section className="panel form-panel"><div className="panel-heading"><div><h3>{editingCameraId ? "Edit camera and zone" : "Register a camera"}</h3><p>Define a camera-specific polygon using normalized image coordinates.</p></div><button className="icon-button" onClick={() => setShowForm(false)}><X size={17} /></button></div>
       <form className="camera-form" onSubmit={submit}>
         <label>Camera name<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Main entrance camera" required /></label>
         <label>Camera type<select value={form.camera_type} onChange={(e) => setForm({ ...form, camera_type: e.target.value })}><option value="IP_CAMERA">IP camera</option><option value="WEBCAM">Webcam</option><option value="VIDEO_FILE">Video file</option></select></label>
         <label>Location<input value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} placeholder="Main entrance" /></label>
         <label>Stream URL <small>Optional</small><input value={form.stream_url} onChange={(e) => setForm({ ...form, stream_url: e.target.value })} placeholder="rtsp://…" /></label>
         <label className="check-field"><input type="checkbox" checked={form.is_active} onChange={(e) => setForm({ ...form, is_active: e.target.checked })} /> Camera is active</label>
+        <label className="form-wide zone-form-field">Restricted zone polygon (JSON)
+          <textarea rows={4} value={form.restricted_zone} onChange={(e) => setForm({ ...form, restricted_zone: e.target.value })} spellCheck="false" required />
+          <small>Enter 3–20 [x, y] points from 0 to 1. Image origin is top-left; [0, 0] is top-left and [1, 1] is bottom-right.</small>
+        </label>
         {error && <div className="error-box form-wide">{error}</div>}
-        <div className="form-actions form-wide"><button type="button" className="quiet-button" onClick={() => setShowForm(false)}>Cancel</button><button className="primary-button" disabled={busy}>{busy ? "Saving…" : "Save camera"}</button></div>
+        <div className="form-actions form-wide"><button type="button" className="quiet-button" onClick={() => setShowForm(false)}>Cancel</button><button className="primary-button" disabled={busy}>{busy ? "Saving…" : editingCameraId ? "Save camera" : "Register camera"}</button></div>
       </form>
     </section>}
     <div className="camera-grid">
-      {cameras.length === 0 ? <section className="panel full-span"><Empty icon={Camera} title="No cameras registered" detail="Add a camera record to organize surveillance sources." /></section> : cameras.map((camera) => <article className="panel camera-card" key={camera.id}>
+      {cameras.length === 0 ? <section className="panel full-span"><Empty icon={Camera} title="No cameras registered" detail="Add a camera record to configure its restricted zone." /></section> : cameras.map((camera) => <article className="panel camera-card" key={camera.id}>
         <div className="camera-card-top"><span><Camera size={21} /></span><Pill value={camera.is_active ? "active" : "inactive"} /></div>
         <h3>{camera.name}</h3><p>{camera.location || "Location not specified"}</p>
         <div className="camera-meta"><span>{humanize(camera.camera_type)}</span><b>CAM-{String(camera.id).padStart(3, "0")}</b></div>
+        <small className="zone-summary">{Array.isArray(camera.restricted_zone) ? camera.restricted_zone.length : 0} restricted-zone points configured</small>
         {camera.stream_url && <small className="stream-url">{camera.stream_url}</small>}
+        <button className="quiet-button camera-edit-button" onClick={() => openEdit(camera)}>Edit camera / zone</button>
       </article>)}
     </div>
-    <div className="info-banner"><ShieldCheck size={16} /> Camera registration currently stores metadata only. Live RTSP and webcam streaming are planned for a later integration phase.</div>
+    <div className="info-banner"><ShieldCheck size={16} /> Zone coordinates are normalized to the camera frame. The default polygon is an example and must be calibrated to each camera view before operational use.</div>
   </div>;
 }
 
@@ -555,11 +614,11 @@ export default function App() {
       <Header page={page} cameraCount={data.cameras.length} refreshing={refreshing} onRefresh={refresh} onMenu={() => setMenuOpen(true)} />
       {error && <div className="global-error"><AlertTriangle size={16} /> {error} <button onClick={refresh}>Retry</button></div>}
       {page === "Overview" && <Overview data={data} navigate={setPage} />}
-      {page === "Video analysis" && <VideoAnalysis onRefresh={refresh} />}
+      {page === "Video analysis" && <VideoAnalysis onRefresh={refresh} cameras={data.cameras} />}
       {page === "Cameras" && <Cameras cameras={data.cameras} onRefresh={refresh} />}
       {page === "Incidents" && <Incidents incidents={data.incidents} cameras={data.cameras} />}
       {page === "Alerts" && <Alerts alerts={data.alerts} incidents={data.incidents} onRefresh={refresh} />}
-      <footer className="app-footer"><span>SENTINEL SMART CCTV · EDGE AI SURVEILLANCE</span><span>Local development build · Phase 2</span></footer>
+      <footer className="app-footer"><span>SENTINEL SMART CCTV · EDGE AI SURVEILLANCE</span><span>Local development build · Phase 3</span></footer>
     </main>
   </div>;
 }

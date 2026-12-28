@@ -80,6 +80,13 @@ export function createCamera(camera) {
   });
 }
 
+export function updateCamera(cameraId, camera) {
+  return apiRequest("/api/cameras/" + cameraId + "/", {
+    method: "PATCH",
+    body: JSON.stringify(camera)
+  });
+}
+
 export function updateAlert(alertId, status) {
   return apiRequest("/api/alerts/" + alertId + "/", {
     method: "PATCH",
@@ -87,9 +94,10 @@ export function updateAlert(alertId, status) {
   });
 }
 
-export function uploadVideo(file) {
+export function uploadVideo(file, cameraId = null) {
   const form = new FormData();
   form.append("file", file);
+  if (cameraId) form.append("camera_id", String(cameraId));
 
   // Authenticated request to Django; the browser never calls FastAPI directly.
   return apiRequest("/api/ai/process-video/", {
