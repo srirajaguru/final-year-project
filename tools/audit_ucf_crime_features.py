@@ -35,7 +35,7 @@ def audit_feature_manifest(feature_manifest: Path) -> dict:
     }
     missing_features = {"train": [], "test": []}
     invalid_rows = []
-    names_by_split = defaultdict(set)
+    video_ids_by_split = defaultdict(set)
     categories = Counter()
 
     for line_number, row in enumerate(rows, start=2):
@@ -54,9 +54,10 @@ def audit_feature_manifest(feature_manifest: Path) -> dict:
             })
             continue
 
-        names_by_split[split].add(name)
+        video_identity = (row.get("video_path") or name).strip()
+        video_ids_by_split[split].add(video_identity)
         counts[split]["anomalous" if label == "1" else "normal"] += 1
-        if label == "1":
+        if label == "1" and split == "train":
             categories[row.get("event_class", "unknown") or "unknown"] += 1
 
         feature_path = Path(feature_value).expanduser()
@@ -66,20 +67,20 @@ def audit_feature_manifest(feature_manifest: Path) -> dict:
                 "feature_path": str(feature_path),
             })
 
-    leaked_names = sorted(names_by_split["train"] & names_by_split["test"])
+    leaked_videos = sorted(video_ids_by_split["train"] & video_ids_by_split["test"])
     train_complete = (
         counts["train"]["normal"] >= 2
         and counts["train"]["anomalous"] >= 2
         and not missing_features["train"]
         and not invalid_rows
-        and not leaked_names
+        and not leaked_videos
     )
     test_complete = (
         counts["test"]["normal"] >= 1
         and counts["test"]["anomalous"] >= 1
         and not missing_features["test"]
         and not invalid_rows
-        and not leaked_names
+        and not leaked_videos
     )
 
     notes = [
@@ -87,8 +88,8 @@ def audit_feature_manifest(feature_manifest: Path) -> dict:
         "Two videos per class is only the minimum needed for the script's stratified train/validation split; it is not enough for a credible research result.",
         "Use the untouched official test split for final metrics. Do not use test videos for training or threshold selection.",
     ]
-    if leaked_names:
-        notes.append("The same video_name appears in both train and test splits.")
+    if leaked_videos:
+        notes.append("The same video_path (or fallback video_name) appears in both train and test splits.")
     if not train_complete:
         notes.append("Training is not ready: add valid train features for both binary labels and resolve audit errors.")
     if not test_complete:
@@ -101,7 +102,7 @@ def audit_feature_manifest(feature_manifest: Path) -> dict:
         "anomalous_training_categories": dict(sorted(categories.items())),
         "missing_feature_files": missing_features,
         "invalid_rows": invalid_rows,
-        "train_test_video_name_overlap": leaked_names,
+        "train_test_video_overlap": leaked_videos,
         "training_ready": train_complete,
         "official_test_evaluation_ready": test_complete,
         "notes": notes,

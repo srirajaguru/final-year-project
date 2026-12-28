@@ -9,7 +9,7 @@ from tools.audit_ucf_crime_features import audit_feature_manifest
 class UCFCrimeFeatureAuditTests(unittest.TestCase):
     def _write_manifest(self, root, rows):
         manifest = root / "features.csv"
-        fields = ["video_name", "event_class", "anomaly_label", "official_split", "feature_path"]
+        fields = ["video_name", "video_path", "event_class", "anomaly_label", "official_split", "feature_path"]
         with manifest.open("w", encoding="utf-8", newline="") as handle:
             writer = csv.DictWriter(handle, fieldnames=fields)
             writer.writeheader()
@@ -61,8 +61,23 @@ class UCFCrimeFeatureAuditTests(unittest.TestCase):
 
         self.assertFalse(summary["training_ready"])
         self.assertFalse(summary["official_test_evaluation_ready"])
-        self.assertEqual(summary["train_test_video_name_overlap"], ["same_video"])
+        self.assertEqual(summary["train_test_video_overlap"], ["same_video"])
         self.assertGreater(len(summary["missing_feature_files"]["train"]), 0)
+
+    def test_distinct_video_paths_with_same_basename_are_not_treated_as_leakage(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            rows = [
+                {"video_name": "same.mp4", "video_path": "train/Abuse/same.mp4",
+                 "event_class": "Abuse", "anomaly_label": "1", "official_split": "train",
+                 "feature_path": str(root / "missing_train.npz")},
+                {"video_name": "same.mp4", "video_path": "test/Abuse/same.mp4",
+                 "event_class": "Abuse", "anomaly_label": "1", "official_split": "test",
+                 "feature_path": str(root / "missing_test.npz")},
+            ]
+            summary = audit_feature_manifest(self._write_manifest(root, rows))
+
+        self.assertEqual(summary["train_test_video_overlap"], [])
 
 
 if __name__ == "__main__":
