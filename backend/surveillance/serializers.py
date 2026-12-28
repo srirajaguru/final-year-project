@@ -1,3 +1,4 @@
+import math
 import re
 from urllib.parse import quote
 
@@ -17,6 +18,26 @@ class CameraSerializer(serializers.ModelSerializer):
     class Meta:
         model = Camera
         fields = "__all__"
+
+    def validate_restricted_zone(self, value):
+        if not isinstance(value, list) or not 3 <= len(value) <= 20:
+            raise serializers.ValidationError(
+                "Provide a polygon containing between 3 and 20 [x, y] points."
+            )
+        normalized = []
+        for point in value:
+            if not isinstance(point, (list, tuple)) or len(point) != 2:
+                raise serializers.ValidationError("Each point must be an [x, y] pair.")
+            try:
+                x, y = float(point[0]), float(point[1])
+            except (TypeError, ValueError) as exc:
+                raise serializers.ValidationError("Zone coordinates must be numbers.") from exc
+            if not math.isfinite(x) or not math.isfinite(y) or not (0 <= x <= 1 and 0 <= y <= 1):
+                raise serializers.ValidationError(
+                    "Zone coordinates must be finite values between 0 and 1."
+                )
+            normalized.append([x, y])
+        return normalized
 
 
 class IncidentSerializer(serializers.ModelSerializer):

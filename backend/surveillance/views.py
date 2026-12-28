@@ -1,4 +1,5 @@
 import hmac
+import json
 import os
 import re
 from pathlib import PurePosixPath
@@ -258,14 +259,27 @@ def process_video_proxy(request):
             status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
         )
 
+    forward_data = {}
+    raw_camera_id = request.data.get("camera_id")
+    if raw_camera_id not in (None, ""):
+        try:
+            camera = Camera.objects.get(pk=int(raw_camera_id), is_active=True)
+        except (TypeError, ValueError, Camera.DoesNotExist):
+            return Response(
+                {"detail": "Select an existing active camera."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        forward_data = {
+            "camera_id": str(camera.pk),
+            "zone_coordinates": json.dumps(camera.restricted_zone),
+        }
+
     try:
         uploaded_file.seek(0)
-        # FastAPI now returns a queued job ID after upload; inference runs in its worker.
-        timeout = int(
-            getattr(settings, "AI_ENGINE_UPLOAD_TIMEOUT_SECONDS", 180)
-        )
+        timeout = int(getattr(settings, "AI_ENGINE_UPLOAD_TIMEOUT_SECONDS", 180))
         upstream = requests.post(
             _ai_engine_url("/process-video/"),
+            data=forward_data,
             files={
                 "file": (
                     uploaded_file.name,

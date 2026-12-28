@@ -5,7 +5,7 @@ import os
 import re
 import shutil
 
-from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException
 from fastapi.responses import FileResponse, JSONResponse
 
 from ai_engine.api.artifacts import resolve_analysis_artifact
@@ -18,6 +18,7 @@ from ai_engine.api.jobs import (
     submit_job,
 )
 from ai_engine.api.processor import get_anomaly_model_status
+from ai_engine.analysis.surveillance_rules import DEFAULT_RESTRICTED_ZONE, validate_zone_coordinates
 
 app = FastAPI(
     title="Smart CCTV AI Service",
@@ -61,11 +62,19 @@ def health_check():
 
 
 @app.post("/process-video/", status_code=202)
-def upload_and_process_video(file: UploadFile = File(...)):
+def upload_and_process_video(file: UploadFile = File(...), camera_id: int | None = Form(None), zone_coordinates: str | None = Form(None)):
     """Save the upload, enqueue one CPU job, and return without waiting for inference."""
     extension = Path(file.filename or "").suffix.lower()
     if extension not in ALLOWED_EXTENSIONS:
         raise HTTPException(status_code=400, detail="Unsupported video format.")
+
+    if camera_id is not None and camera_id <= 0:
+        raise HTTPException(status_code=400, detail="Invalid camera ID.")
+    try:
+        parsed_zone = json.loads(zone_coordinates) if zone_coordinates else DEFAULT_RESTRICTED_ZONE
+        normalized_zone = validate_zone_coordinates(parsed_zone)
+    except (ValueError, TypeError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid restricted-zone polygon: {exc}")
 
     job_id = new_job_id()
     upload_path = get_job_upload_path(job_id, extension)
@@ -88,7 +97,10 @@ def upload_and_process_video(file: UploadFile = File(...)):
         if total_size == 0:
             raise HTTPException(status_code=400, detail="Uploaded video is empty.")
 
-        create_job(job_id, file.filename or upload_path.name)
+        create_job(
+            job_id, file.filename or upload_path.name,
+            camera_id=camera_id, zone_coordinates=normalized_zone,
+        )
         submit_job(job_id, upload_path)
         accepted = get_job(job_id) or {
             "job_id": job_id,

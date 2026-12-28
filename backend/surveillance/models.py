@@ -1,6 +1,11 @@
 from django.db import models
 
 
+def default_restricted_zone():
+    """Example normalized polygon; calibrate it for the individual camera view."""
+    return [[0.60, 0.30], [0.95, 0.30], [0.95, 0.90], [0.60, 0.90]]
+
+
 class Camera(models.Model):
     CAMERA_TYPES = [
         ("WEBCAM", "Webcam"),
@@ -11,6 +16,7 @@ class Camera(models.Model):
     camera_type = models.CharField(max_length=20, choices=CAMERA_TYPES, default="IP_CAMERA")
     stream_url = models.CharField(max_length=500, blank=True, null=True)
     location = models.CharField(max_length=200, blank=True)
+    restricted_zone = models.JSONField(default=default_restricted_zone, blank=True)
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
 

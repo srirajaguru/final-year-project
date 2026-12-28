@@ -8,7 +8,7 @@ from django.utils import timezone
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from .models import Incident
-from .serializers import AIAlertIngestSerializer, IncidentSerializer
+from .serializers import AIAlertIngestSerializer, CameraSerializer, IncidentSerializer
 
 from .views import (
     _signed_artifact_url,
@@ -117,6 +117,39 @@ class AIEngineProxyTests(SimpleTestCase):
         alert_url = response.data["result"]["incident_fusion"]["alerts"][0]["evidence_image_url"]
         self.assertEqual(alert_url, evidence_url)
 
+
+    @patch("surveillance.views.Camera.objects.get")
+    @patch("surveillance.views.requests.post")
+    def test_video_upload_forwards_selected_camera_zone_to_fastapi(self, post, camera_get):
+        camera_get.return_value = SimpleNamespace(
+            pk=7,
+            restricted_zone=[[0.1, 0.1], [0.8, 0.1], [0.8, 0.8], [0.1, 0.8]],
+        )
+        upstream = Mock()
+        upstream.ok = True
+        upstream.status_code = 202
+        upstream.json.return_value = {
+            "job_id": "c" * 32, "status": "queued", "stage": "queued", "progress": 0,
+        }
+        post.return_value = upstream
+        upload = SimpleUploadedFile(
+            "camera-clip.mp4", b"small test video", content_type="video/mp4"
+        )
+        request = self.factory.post(
+            "/api/ai/process-video/",
+            {"file": upload, "camera_id": "7"},
+            format="multipart",
+        )
+        force_authenticate(request, user=self.user)
+        response = process_video_proxy(request)
+        self.assertEqual(response.status_code, 202)
+        camera_get.assert_called_once_with(pk=7, is_active=True)
+        self.assertEqual(post.call_args.kwargs["data"]["camera_id"], "7")
+        self.assertEqual(
+            post.call_args.kwargs["data"]["zone_coordinates"],
+            "[[0.1, 0.1], [0.8, 0.1], [0.8, 0.8], [0.1, 0.8]]",
+        )
+
     def test_video_upload_requires_file(self):
         request = self.factory.post("/api/ai/process-video/", {}, format="multipart")
         force_authenticate(request, user=self.user)
@@ -140,6 +173,24 @@ class AIEngineProxyTests(SimpleTestCase):
     ROOT_URLCONF="config.urls",
     AI_ARTIFACT_URL_MAX_AGE_SECONDS=3600,
 )
+
+class CameraZoneSerializerTests(SimpleTestCase):
+    def test_camera_zone_accepts_normalized_polygon(self):
+        serializer = CameraSerializer(
+            data={"restricted_zone": [[0.1, 0.1], [0.8, 0.1], [0.8, 0.8], [0.1, 0.8]]},
+            partial=True,
+        )
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+
+    def test_camera_zone_rejects_out_of_range_coordinates(self):
+        serializer = CameraSerializer(
+            data={"restricted_zone": [[0.1, 0.1], [1.2, 0.1], [0.8, 0.8]]},
+            partial=True,
+        )
+        self.assertFalse(serializer.is_valid())
+        self.assertIn("restricted_zone", serializer.errors)
+
+
 class IncidentEvidenceTests(SimpleTestCase):
     def test_incident_serializer_returns_signed_evidence_url(self):
         analysis_id = "c" * 32
