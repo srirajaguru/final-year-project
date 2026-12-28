@@ -30,6 +30,17 @@ class VideoJobStoreTests(unittest.TestCase):
                 self.assertEqual(stored["frames_processed"], 100)
                 self.assertEqual(stored["total_frames"], 300)
 
+    def test_job_persists_camera_zone_metadata(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            with patch.object(jobs, "JOB_ROOT", Path(temporary)):
+                zone = [[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]]
+                jobs.create_job(
+                    "c" * 32, "camera.mp4", camera_id=7, zone_coordinates=zone
+                )
+                stored = jobs.get_job("c" * 32)
+                self.assertEqual(stored["camera_id"], 7)
+                self.assertEqual(stored["zone_coordinates"], zone)
+
     def test_job_ids_are_validated(self):
         with tempfile.TemporaryDirectory() as temporary:
             with patch.object(jobs, "JOB_ROOT", Path(temporary)):

@@ -27,6 +27,26 @@ class IncidentFusionServiceTests(unittest.TestCase):
         self.assertEqual(alert["evidence"], ["SUDDEN_MOVEMENT"])
         self.assertTrue(alert["requires_human_review"])
 
+    def test_loitering_and_crowd_events_create_reviewable_candidates(self):
+        service = IncidentFusionService()
+        result = service.fuse_events(
+            spatial_events=[],
+            sudden_movement_events=[],
+            loitering_events=[{
+                "track_id": 12, "timestamp": 18.0, "dwell_seconds": 20.0,
+            }],
+            crowd_events=[{
+                "track_id": None, "timestamp": 24.0,
+                "people_count": 7, "duration_seconds": 5.0,
+            }],
+        )
+        self.assertEqual(result["total_alerts"], 2)
+        self.assertEqual(result["alerts"][0]["incident_type"], "LOITERING")
+        self.assertEqual(result["alerts"][0]["track_id"], 12)
+        self.assertEqual(result["alerts"][1]["incident_type"], "CROWD_ANOMALY")
+        self.assertIsNone(result["alerts"][1]["track_id"])
+        self.assertTrue(all(alert["requires_human_review"] for alert in result["alerts"]))
+
     def test_video_level_mil_candidate_is_general_and_requires_review(self):
         service = IncidentFusionService()
         result = {

@@ -191,6 +191,11 @@ class CameraZoneSerializerTests(SimpleTestCase):
         self.assertIn("restricted_zone", serializer.errors)
 
 
+@override_settings(
+    SECRET_KEY="test-secret-key",
+    ROOT_URLCONF="config.urls",
+    AI_ARTIFACT_URL_MAX_AGE_SECONDS=3600,
+)
 class IncidentEvidenceTests(SimpleTestCase):
     def test_incident_serializer_returns_signed_evidence_url(self):
         analysis_id = "c" * 32
