@@ -572,15 +572,15 @@ def process_video(video_path, progress_callback=None, camera_id=None, zone_coord
         selected_crops = _select_candidate_crops(
             fusion_results["alerts"], candidate_crops
         )
-        feature_track_ids = set()
+        feature_track_keys = set()
         vit_feature_count = 0
 
         if selected_crops:
-            embeddings, extracted_ids = get_vit_service().extract_crop_features(
+            embeddings, extracted_track_keys = get_vit_service().extract_crop_features(
                 selected_crops
             )
             vit_feature_count = len(embeddings)
-            feature_track_ids.update(extracted_ids)
+            feature_track_keys.update(extracted_track_keys)
 
         _notify_progress(
             progress_callback,
@@ -632,7 +632,7 @@ def process_video(video_path, progress_callback=None, camera_id=None, zone_coord
 
         # ViT is the final selective visual-evidence stage, after multi-signal fusion.
         fusion_service.attach_vit_features(
-            fusion_results["alerts"], feature_track_ids, feature_dimensions=768
+            fusion_results["alerts"], feature_track_keys, feature_dimensions=768
         )
 
         fusion_results["total_alerts"] = len(fusion_results["alerts"])
@@ -670,7 +670,10 @@ def process_video(video_path, progress_callback=None, camera_id=None, zone_coord
             "tracking_ids": sorted(unique_track_ids),
             "detection_counts": dict(detection_counts),
             "vit_feature_samples": vit_feature_count,
-            "vit_unique_tracked_persons": len(feature_track_ids),
+            "vit_unique_tracked_objects": len(feature_track_keys),
+            "vit_unique_tracked_persons": sum(
+                1 for object_class, _ in feature_track_keys if object_class == "person"
+            ),
             "vit_feature_dimensions": 768,
             "learned_anomaly_model": anomaly_model_result,
             "learned_anomaly_sampled_frames": len(sampled_video_frames),

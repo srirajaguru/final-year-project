@@ -77,18 +77,16 @@ class IncidentFusionService:
         for signal in timeline:
             key = (signal["object_class"], signal["track_id"])
             group = active_groups.get(key)
-            if group is None or signal["timestamp"] - group["last_timestamp"] > self.time_window:
+            if group is None or signal["timestamp"] - group["timestamp"] > self.time_window:
                 group = {
                     "object_class": signal["object_class"],
                     "track_id": signal["track_id"],
                     "timestamp": signal["timestamp"],
-                    "last_timestamp": signal["timestamp"],
                     "signals": [],
                     "evidence": [],
                 }
                 grouped.append(group)
                 active_groups[key] = group
-            group["last_timestamp"] = signal["timestamp"]
             group["signals"].append(signal["signal"])
             group["evidence"].extend(signal["details"])
 
@@ -167,13 +165,21 @@ class IncidentFusionService:
         self.alerts.append(alert)
         return alert
 
-    def attach_vit_features(self, alerts, feature_track_ids, feature_dimensions=768):
-        available = {int(track_id) for track_id in feature_track_ids}
+    def attach_vit_features(self, alerts, feature_track_keys, feature_dimensions=768):
+        available = set()
+        for track_key in feature_track_keys:
+            if isinstance(track_key, (tuple, list)) and len(track_key) == 2:
+                available.add((str(track_key[0]), int(track_key[1])))
+            else:
+                # Backward compatibility: a bare track ID represents a person track.
+                available.add(("person", int(track_key)))
+
         for alert in alerts:
             raw_track_id = alert.get("track_id")
             if raw_track_id is None:
                 continue
-            has_features = int(raw_track_id) in available
+            object_class = str(alert.get("object_class") or "person")
+            has_features = (object_class, int(raw_track_id)) in available
             alert["vit_features_available"] = has_features
             alert["vit_feature_dimensions"] = feature_dimensions if has_features else None
             alert["visual_verification_status"] = (

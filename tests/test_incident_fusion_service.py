@@ -150,6 +150,40 @@ class IncidentFusionServiceTests(unittest.TestCase):
         self.assertEqual(alert["vit_feature_dimensions"], 768)
         self.assertNotIn("FALL_DETECTED_BY_VIT", alert["evidence"])
 
+    def test_fusion_window_is_measured_from_first_signal_not_chained(self):
+        service = IncidentFusionService(time_window=5)
+        result = service.fuse_events(
+            spatial_events=[{"track_id": 3, "object_class": "person", "timestamp": 0.0}],
+            sudden_movement_events=[{"track_id": 3, "object_class": "person", "timestamp": 4.0}],
+            loitering_events=[{
+                "track_id": 3, "object_class": "person",
+                "timestamp": 8.0, "dwell_seconds": 20.0,
+            }],
+        )
+        self.assertEqual(result["total_alerts"], 2)
+        self.assertEqual(result["alerts"][0]["incident_type"], "MULTIPLE_SIGNALS")
+        self.assertEqual(result["alerts"][0]["signal_count"], 2)
+        self.assertEqual(result["alerts"][1]["incident_type"], "LOITERING")
+        self.assertEqual(result["alerts"][1]["timestamp"], 8.0)
+
+    def test_vit_feature_matching_uses_object_class_and_track_id(self):
+        service = IncidentFusionService()
+        alerts = [
+            {"track_id": 4, "object_class": "person", "evidence": []},
+            {"track_id": 4, "object_class": "car", "evidence": []},
+        ]
+        service.attach_vit_features(alerts, {("person", 4)})
+        self.assertTrue(alerts[0]["vit_features_available"])
+        self.assertFalse(alerts[1]["vit_features_available"])
+        self.assertEqual(
+            alerts[0]["visual_verification_status"],
+            "FEATURES_EXTRACTED_HUMAN_REVIEW_REQUIRED",
+        )
+        self.assertEqual(
+            alerts[1]["visual_verification_status"],
+            "FEATURES_UNAVAILABLE_HUMAN_REVIEW_REQUIRED",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

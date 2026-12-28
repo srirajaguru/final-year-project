@@ -210,6 +210,33 @@ To point FastAPI at a checkpoint elsewhere, set `UCF_CRIME_MIL_CHECKPOINT` in it
 
 The live model produces a **video-level NORMAL-versus-ANOMALOUS candidate**, not a 13-class crime prediction. The top-scoring sampled frame timestamp is attached as supporting context; it is not an exact event boundary. Do not describe a score as a confirmed emergency. Human verification remains required.
 
+
+## Phase 5 — trained anomaly recognition readiness
+
+Before training, run the lightweight audit (it does not require PyTorch or NumPy):
+
+```powershell
+python tools\audit_ucf_crime_features.py --features-manifest datasets\manifests\ucf_crime_features.csv
+```
+
+The audit reports normal/anomalous counts for the train and official test splits, missing cached feature files, invalid rows and video-name overlap between splits. It writes an `*.audit.json` report beside the feature manifest. At least two feature files per class in the training split are required by the current stratified split helper, but that is only a software minimum—not a statistically credible dataset size.
+
+After the audit reports `training_ready: true`, train using only the `train` rows:
+
+```powershell
+python tools\train_ucf_crime_mil.py --epochs 20 --batch-size 8 --torch-threads 2
+```
+
+Then evaluate once on the untouched official test split:
+
+```powershell
+python tools\evaluate_ucf_crime_mil.py --batch-size 4
+```
+
+The evaluation report additionally includes anomaly recall grouped by the ground-truth anomaly category (this is **not** a 13-class prediction), false alerts per hour of normal test footage, and the MIL-head inference time on cached embeddings. The timing excludes video decoding and ViT feature extraction, so it must not be reported as end-to-end CCTV FPS.
+
+A completed training run creates the checkpoint at `datasets/models/ucf_crime_mil.pt`; only then does the live FastAPI learned-scoring status become available. Until a real, sufficiently representative dataset has been extracted and trained, the runtime correctly remains `checkpoint_missing`. Do not commit dataset videos, feature caches or model checkpoints to Git.
+
 ## Validation protocol
 
 Do not randomly split adjacent clips/segments from the same source video across training and testing. Use official UCF-Crime anomaly train/test split files and preserve official temporal annotations for testing. For multi-class event recognition, use the official four-fold action-recognition splits.

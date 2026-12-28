@@ -32,14 +32,14 @@ class ViTFeatureService:
     def extract_crop_features(self, candidates):
         """Embed selected person or vehicle crops after temporal/spatial fusion."""
         embeddings = []
-        extracted_ids = []
+        extracted_track_keys = []
         for item in candidates:
             feature = self._extract_one(item.get("crop"))
             if feature is None:
                 continue
             embeddings.append(feature)
-            extracted_ids.append(int(item["track_id"]))
-        return embeddings, extracted_ids
+            extracted_track_keys.append((str(item.get("object_class", "person")), int(item["track_id"])))
+        return embeddings, extracted_track_keys
 
     def extract_frame_features(self, frames, batch_size=4):
         """Extract full-frame CLS embeddings for video-level anomaly scoring."""

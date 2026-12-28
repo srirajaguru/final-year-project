@@ -11,6 +11,7 @@ import csv
 import json
 from pathlib import Path
 import sys
+import time
 
 import numpy as np
 import torch
@@ -99,6 +100,8 @@ def parse_intervals(row):
 
 
 def evaluate(feature_manifest: Path, checkpoint_path: Path, output_dir: Path, batch_size: int = 8):
+    if batch_size < 1:
+        raise ValueError("batch_size must be at least 1")
     if not checkpoint_path.is_file():
         raise FileNotFoundError(f"Checkpoint not found: {checkpoint_path}")
     rows, missing = load_test_rows(feature_manifest)
@@ -117,6 +120,7 @@ def evaluate(feature_manifest: Path, checkpoint_path: Path, output_dir: Path, ba
 
     video_scores = []
     segment_scores = []
+    inference_started = time.perf_counter()
     with torch.inference_mode():
         for start in range(0, len(rows), batch_size):
             batch_rows = rows[start:start + batch_size]
@@ -125,9 +129,42 @@ def evaluate(feature_manifest: Path, checkpoint_path: Path, output_dir: Path, ba
             batch_segments, batch_videos = model(batch_x, batch_lengths)
             segment_scores.extend(batch_segments.numpy())
             video_scores.extend(batch_videos.numpy().tolist())
+    model_inference_seconds = time.perf_counter() - inference_started
 
     video_labels = [int(row["anomaly_label"]) for row in rows]
     video_metrics = binary_metrics(video_labels, video_scores, threshold)
+
+    normal_video_seconds = sum(
+        row["_frame_count"] / row["_fps"]
+        for row in rows
+        if int(row["anomaly_label"]) == 0 and row["_fps"] > 0
+    )
+    false_positive_count = video_metrics["confusion_matrix"]["false_positive"]
+    false_alarms_per_normal_video_hour = (
+        false_positive_count / (normal_video_seconds / 3600.0)
+        if normal_video_seconds > 0 else None
+    )
+
+    category_metrics = {}
+    anomaly_categories = sorted({
+        row.get("event_class", "unknown")
+        for row in rows if int(row["anomaly_label"]) == 1
+    })
+    for category in anomaly_categories:
+        category_items = [
+            (row, float(score)) for row, score in zip(rows, video_scores)
+            if int(row["anomaly_label"]) == 1
+            and row.get("event_class", "unknown") == category
+        ]
+        category_metrics[category] = {
+            "video_count": len(category_items),
+            "binary_anomaly_recall": sum(
+                score >= threshold for _, score in category_items
+            ) / max(1, len(category_items)),
+            "mean_anomaly_score": sum(
+                score for _, score in category_items
+            ) / max(1, len(category_items)),
+        }
 
     sampled_frame_labels = []
     sampled_frame_scores = []
@@ -189,6 +226,22 @@ def evaluate(feature_manifest: Path, checkpoint_path: Path, output_dir: Path, ba
         "official_test_videos": len(rows),
         "missing_feature_files": missing,
         "video_level_metrics": video_metrics,
+        "anomaly_detection_by_ground_truth_category": category_metrics,
+        "normal_test_footage_hours": round(normal_video_seconds / 3600.0, 6),
+        "false_alarms_per_normal_video_hour": (
+            None if false_alarms_per_normal_video_hour is None
+            else round(false_alarms_per_normal_video_hour, 6)
+        ),
+        "model_inference_benchmark": {
+            "scope": "MIL head on cached ViT embeddings only; excludes video decoding and ViT feature extraction.",
+            "seconds": round(model_inference_seconds, 6),
+            "mean_milliseconds_per_video": round(
+                model_inference_seconds * 1000.0 / max(1, len(rows)), 6
+            ),
+            "videos_per_second": round(
+                len(rows) / max(model_inference_seconds, 1e-12), 6
+            ),
+        },
         "sampled_temporal_metrics": frame_metrics,
         "temporal_event_intervals": len(event_intervals),
         "temporal_event_intervals_detected_at_threshold": detected_events,
