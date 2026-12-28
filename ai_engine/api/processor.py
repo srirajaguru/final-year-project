@@ -14,6 +14,12 @@ from ai_engine.classification.vit_service import ViTFeatureService
 from ai_engine.classification.anomaly_runtime import VideoAnomalyRuntime
 from ai_engine.api.artifacts import create_analysis_directory
 from ai_engine.api.backend_client import upload_alerts
+from ai_engine.analysis.surveillance_rules import (
+    DEFAULT_RESTRICTED_ZONE,
+    CrowdDensityDetector,
+    LoiteringDetector,
+    validate_zone_coordinates,
+)
 
 
 print("Loading YOLOv11...")
@@ -47,6 +53,14 @@ class TemporalAnalyzer:
         self.sudden_movement_events = 0
         self.sudden_movement_history = []
         self.records_processed = 0
+        try:
+            dwell_seconds = float(os.getenv("LOITERING_DWELL_SECONDS", "20"))
+        except ValueError:
+            dwell_seconds = 20.0
+        self.loitering_detector = LoiteringDetector(
+            dwell_seconds=dwell_seconds,
+            stationary_speed_threshold=self.movement_threshold,
+        )
 
     def analyze(self, box, track_id, timestamp, diagonal):
         x1, y1, x2, y2 = box
@@ -85,11 +99,13 @@ class TemporalAnalyzer:
         self.previous_positions[track_id] = (center_x, center_y, timestamp)
         self.latest_movement[track_id] = movement
         self.records_processed += 1
+        loitering_event = self.loitering_detector.update(track_id, timestamp, speed)
         return {
             "track_id": int(track_id),
             "movement": movement,
             "normalized_speed": round(speed, 5),
             "sudden_event": sudden_event,
+            "loitering_event": loitering_event,
         }
 
     def get_summary(self):
@@ -101,15 +117,15 @@ class TemporalAnalyzer:
             "sudden_movement_tracks": counts.get("SUDDEN_MOVEMENT", 0),
             "sudden_movement_events": self.sudden_movement_events,
             "movement_records": self.records_processed,
+            "loitering_events": len(self.loitering_detector.events),
+            "loitering": list(self.loitering_detector.events),
         }
 
 
 class SpatialAnalyzer:
-    def __init__(self):
-        # Example camera-zone polygon. Calibrate coordinates for each camera.
-        self.zone_coordinates = [
-            (0.60, 0.30), (0.95, 0.30), (0.95, 0.90), (0.60, 0.90)
-        ]
+    def __init__(self, zone_coordinates=None):
+        # Camera polygons use normalized [x, y] coordinates.
+        self.zone_coordinates = validate_zone_coordinates(zone_coordinates)
         self.previous_zone_status = {}
         self.events = []
 
@@ -149,6 +165,7 @@ class SpatialAnalyzer:
         return {
             "restricted_area_entries": len(self.events),
             "events": self.events,
+            "zone_coordinates": self.zone_coordinates,
         }
 
 
@@ -255,15 +272,26 @@ def _notify_progress(progress_callback, **values):
         print(f"Progress update failed: {type(exc).__name__}: {exc}")
 
 
-def process_video(video_path, progress_callback=None):
+def process_video(video_path, progress_callback=None, camera_id=None, zone_coordinates=None):
     frame_count = 0
     detection_counts = Counter()
     unique_track_ids = set()
     person_detections = 0
 
     temporal_analyzer = TemporalAnalyzer()
-    spatial_analyzer = SpatialAnalyzer()
+    spatial_analyzer = SpatialAnalyzer(
+        zone_coordinates if zone_coordinates is not None else DEFAULT_RESTRICTED_ZONE
+    )
     fusion_service = IncidentFusionService()
+    try:
+        crowd_min_people = int(os.getenv("CROWD_MIN_PERSONS", "6"))
+    except ValueError:
+        crowd_min_people = 6
+    try:
+        crowd_confirmation_seconds = float(os.getenv("CROWD_CONFIRMATION_SECONDS", "5"))
+    except ValueError:
+        crowd_confirmation_seconds = 5.0
+    crowd_detector = CrowdDensityDetector(crowd_min_people, crowd_confirmation_seconds)
 
     candidate_crops = []
     candidate_evidence = []
@@ -359,6 +387,7 @@ def process_video(video_path, progress_callback=None):
 
             boxes = result.boxes
             movement_labels = []
+            active_person_track_ids = set()
 
             if boxes is not None:
                 xyxy = boxes.xyxy.cpu().numpy()
@@ -377,6 +406,7 @@ def process_video(video_path, progress_callback=None):
                     for box, class_id, track_id in zip(xyxy, classes, track_ids):
                         if int(class_id) != 0:
                             continue
+                        active_person_track_ids.add(int(track_id))
 
                         # Stage 3: temporal analysis.
                         temporal_result = temporal_analyzer.analyze(
@@ -393,9 +423,14 @@ def process_video(video_path, progress_callback=None):
                             temporal_result["movement"],
                             temporal_result["normalized_speed"],
                             spatial_result["inside_restricted_area"],
+                            bool(temporal_result["loitering_event"]),
                         ))
 
-                        if temporal_result["sudden_event"] or spatial_result["entry_event"]:
+                        if (
+                            temporal_result["sudden_event"]
+                            or spatial_result["entry_event"]
+                            or temporal_result["loitering_event"]
+                        ):
                             crop = _extract_person_crop(frame, box)
                             if crop is not None:
                                 candidate_crops.append({
@@ -408,8 +443,18 @@ def process_video(video_path, progress_callback=None):
                                 track_id, timestamp,
                             )
 
-            for x, y, movement, speed, inside_zone in movement_labels:
-                label = f"ID movement: {movement} | v={speed:.3f}"
+            crowd_event = crowd_detector.update(active_person_track_ids, timestamp, frame_count)
+            if crowd_event:
+                _record_candidate_evidence(
+                    evidence_dir, candidate_evidence, frame, None, timestamp
+                )
+
+            for x, y, movement, speed, inside_zone, is_loitering in movement_labels:
+                label = (
+                    f"ID movement: LOITERING | v={speed:.3f}"
+                    if is_loitering
+                    else f"ID movement: {movement} | v={speed:.3f}"
+                )
                 cv2.putText(
                     annotated_frame, label, (max(4, x), y),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.42, (255, 255, 255), 2,
@@ -489,6 +534,8 @@ def process_video(video_path, progress_callback=None):
         fusion_results = fusion_service.fuse_events(
             spatial_events=spatial_analyzer.events,
             sudden_movement_events=temporal_analyzer.sudden_movement_history,
+            loitering_events=temporal_analyzer.loitering_detector.events,
+            crowd_events=crowd_detector.events,
         )
 
         _notify_progress(
@@ -581,7 +628,7 @@ def process_video(video_path, progress_callback=None):
         )
 
         # Stage 8: final enriched candidate alerts are sent to Django.
-        backend_sync = upload_alerts(fusion_results["alerts"])
+        backend_sync = upload_alerts(fusion_results["alerts"], camera_id=camera_id)
 
         artifacts = {
             "analysis_id": analysis_id,
@@ -592,6 +639,7 @@ def process_video(video_path, progress_callback=None):
 
         output = {
             "analysis_id": analysis_id,
+            "camera_id": camera_id,
             "frames_processed": frame_count,
             "annotated_video_frames": frame_count,
             "total_detections": int(sum(detection_counts.values())),
@@ -607,6 +655,11 @@ def process_video(video_path, progress_callback=None):
             "incident_fusion": fusion_results,
             "temporal_analysis": temporal_analyzer.get_summary(),
             "spatial_analysis": spatial_analyzer.get_summary(),
+            "crowd_analysis": {
+                "threshold_people": crowd_detector.min_people,
+                "confirmation_seconds": crowd_detector.confirmation_seconds,
+                "events": list(crowd_detector.events),
+            },
             "backend_sync": backend_sync,
             "artifacts": artifacts,
         }

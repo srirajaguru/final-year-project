@@ -49,12 +49,14 @@ def _write_job_locked(job: dict) -> None:
     temporary.replace(target)
 
 
-def create_job(job_id: str, filename: str) -> dict:
+def create_job(job_id: str, filename: str, camera_id: int | None = None, zone_coordinates=None) -> dict:
     with _LOCK:
         _job_directory(job_id).mkdir(parents=True, exist_ok=True)
         job = {
             "job_id": job_id,
             "filename": Path(filename or "uploaded-video").name,
+            "camera_id": camera_id,
+            "zone_coordinates": zone_coordinates,
             "status": "queued",
             "stage": "queued",
             "progress": 0,
@@ -115,7 +117,13 @@ def _run_video_job(job_id: str, video_path: Path) -> None:
         def report_progress(values: dict) -> None:
             update_job(job_id, **values)
 
-        result = process_video(video_path, progress_callback=report_progress)
+        job = get_job(job_id) or {}
+        result = process_video(
+            video_path,
+            progress_callback=report_progress,
+            camera_id=job.get("camera_id"),
+            zone_coordinates=job.get("zone_coordinates"),
+        )
         update_job(
             job_id,
             status="completed",

@@ -16,7 +16,7 @@ DJANGO_API_URL = os.getenv(
 DJANGO_AI_API_TOKEN = os.getenv("DJANGO_AI_API_TOKEN", "")
 
 
-def upload_alerts(alerts):
+def upload_alerts(alerts, camera_id=None):
     uploaded = 0
     duplicates = 0
     failed = 0
@@ -62,7 +62,7 @@ def upload_alerts(alerts):
         )
         payload = {
             "alert_code": item["alert_id"],
-            "camera": None,
+            "camera": camera_id,
             "person_track_id": item.get("track_id"),
             "incident_type": item["incident_type"],
             "severity": item["severity"],
